@@ -28,6 +28,8 @@ describe('GameRenderer', () => {
     expect(r.matchKey).toBe('11_river');
 
     r.effects.particles.spawn({ x: 0, y: 0, vx: 0, vy: 0, size: 4, color: '#fff', life: 1 });
+    r.animator.update([{ id: 'p1', x: 0, y: 0, aimAngle: 0, hp: 100, armor: 0, healTimer: 0, isParachuting: false, inventory: { throwableCount: 0 } } as never], 0.016, 1);
+    expect(r.animator.get('p1')).toBeDefined();
     r.effects.ingestEvents([{ type: 'EXPLOSION', x: 10, y: 10, radius: 80 }], 'me');
     expect(r.effects.particles.count).toBeGreaterThan(0);
     expect(r.effects.rings.length).toBeGreaterThan(0);
@@ -35,6 +37,7 @@ describe('GameRenderer', () => {
     r.resetForMatch(makeMap(42, 'desert'));
     expect(r.effects.particles.count).toBe(0);
     expect(r.effects.rings.length).toBe(0);
+    expect(r.animator.get('p1')).toBeUndefined();
     expect(r.matchKey).toBe('42_desert');
   });
 

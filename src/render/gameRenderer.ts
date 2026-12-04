@@ -6,6 +6,7 @@ import { CHUNK_SIZE, WorldChunkCache } from './chunkCache';
 import { drawDebugOverlay } from './debugOverlay';
 import { EffectsPool, renderPlayersAndCombat, renderPropsAndLoot, renderScreenOverlays } from './entityRenderer';
 import { MinimapRenderer } from './minimapRenderer';
+import { PlayerAnimator } from './playerAnimator';
 import { FrameStats, RenderPipeline, type RenderFrame, type RenderLayer } from './pipeline';
 import { QUALITY_PRESETS, QualityGovernor, type GraphicsQuality } from './quality';
 import { defaultCanvasFactory, type CanvasFactory } from './spriteCache';
@@ -54,6 +55,7 @@ const noop = (): void => {};
 export class GameRenderer {
   readonly camera = new Camera();
   readonly effects = new EffectsPool();
+  readonly animator = new PlayerAnimator();
 
   private readonly ctx: CanvasRenderingContext2D;
   private readonly minimap = new MinimapRenderer();
@@ -119,11 +121,13 @@ export class GameRenderer {
     this.camera.snapTo(map.flightPath.planeX, map.flightPath.planeY);
     this.effects.particles.clear();
     this.effects.rings = [];
+    this.animator.reset();
     this.smoothVisionRadius = DEFAULT_VISION;
   }
 
   ingestEvents(events: SimEvent[], localId: string): void {
     this.effects.ingestEvents(events, localId);
+    this.animator.ingestEvents(events, this.renderTime);
     const camera = this.camera;
     for (const ev of events) {
       if (ev.type === 'SHOT_FIRED' && ev.ownerId === localId) {
@@ -176,6 +180,7 @@ export class GameRenderer {
     this.renderTime += dt;
 
     this.effects.update(dt);
+    this.animator.update(snap.players, dt, this.renderTime);
 
     const viewW = this.viewW;
     const viewH = this.viewH;
