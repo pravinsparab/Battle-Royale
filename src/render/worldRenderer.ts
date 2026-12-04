@@ -38,6 +38,7 @@ export function drawStaticWorld(
   right: number,
   bottom: number,
   detail?: GroundDetail | null,
+  opts: { softShadows?: boolean } = {},
 ): void {
   const biome = BIOME_PALETTES[map.mapId];
 
@@ -100,7 +101,7 @@ export function drawStaticWorld(
   ctx.stroke();
 
   // 3b. Seeded ground detail: dirt paths, POI pads, decals (anything overlapping the bake rect)
-  if (detail) drawGroundDetail(ctx, detail, biome.dust, left, top, right, bottom);
+  if (detail) drawGroundDetail(ctx, map, detail, biome.dust, left, top, right, bottom);
 
   // 4. Static water bands (sand bank / shallow / deep), culled
   for (const wz of map.waterZones) {
@@ -153,7 +154,8 @@ export function drawStaticWorld(
   }
 
   // 8. Wall and rock shadows (under props and bodies); soft when ctx.filter is supported
-  const soft = 'filter' in ctx;
+  const soft = !!opts.softShadows && 'filter' in ctx;
+  ctx.save();
   if (soft) ctx.filter = 'blur(4px)';
   ctx.fillStyle = PALETTE.shadow;
   for (const w of map.walls) {
@@ -168,7 +170,7 @@ export function drawStaticWorld(
     ctx.closePath();
     ctx.fill();
   }
-  if (soft) ctx.filter = 'none';
+  ctx.restore();
 }
 
 const rockPolyCache = new WeakMap<object, { seed: number; pts: { x: number; y: number }[] }>();
@@ -247,6 +249,7 @@ function drawDecal(ctx: Ctx2D, d: GroundDecal): void {
 
 function drawGroundDetail(
   ctx: Ctx2D,
+  map: MapData,
   detail: GroundDetail,
   dust: string,
   left: number,
@@ -255,7 +258,20 @@ function drawGroundDetail(
   bottom: number,
 ): void {
   // Paths: round caps, culled by padded segment bbox so strokes cross chunk seams.
+  // On ocean maps, paths and pads are clipped to the islands.
   ctx.save();
+  if (map.baseTerrain === 'water') {
+    ctx.beginPath();
+    for (const lz of map.landZones) {
+      if (lz.shape === 'circle' && lz.r) {
+        ctx.moveTo(lz.x + lz.r, lz.y);
+        ctx.arc(lz.x, lz.y, lz.r, 0, Math.PI * 2);
+      } else if (lz.w && lz.h) {
+        ctx.rect(lz.x, lz.y, lz.w, lz.h);
+      }
+    }
+    ctx.clip();
+  }
   ctx.strokeStyle = dust;
   ctx.globalAlpha = 0.55;
   ctx.lineCap = 'round';
@@ -269,7 +285,6 @@ function drawGroundDetail(
     ctx.lineTo(p.x2, p.y2);
     ctx.stroke();
   }
-  ctx.restore();
 
   // POI pads: concrete with dashed painted lines.
   for (const p of detail.pads) {
@@ -285,6 +300,7 @@ function drawGroundDetail(
     ctx.strokeRect(p.x + 8, p.y + 8, p.w - 16, p.h - 16);
     ctx.restore();
   }
+  ctx.restore();
 
   for (const d of detail.decals) {
     const e = d.size * 1.2;

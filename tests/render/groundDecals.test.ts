@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateGroundDetail, rockPolygon } from '../../src/render/groundDecals';
+import { drawStaticWorld } from '../../src/render/worldRenderer';
 import type { MapId } from '../../src/sim/constants';
 import { SimulationEngine } from '../../src/sim/engine';
 import { generateWorld } from '../../src/sim/mapGen';
@@ -92,5 +93,51 @@ describe('rockPolygon', () => {
       expect(d).toBeGreaterThanOrEqual(rock.r * 0.85 - 1e-9);
       expect(d).toBeLessThanOrEqual(rock.r * 1.05 + 1e-9);
     }
+  });
+});
+
+describe('drawStaticWorld fixes', () => {
+  function recorder() {
+    const calls: string[] = [];
+    const filters: unknown[] = [];
+    const target: Record<string, unknown> = {};
+    const ctx = new Proxy(target, {
+      get(t, k: string) {
+        if (k in t) return t[k];
+        return (...a: unknown[]) => {
+          calls.push(k === 'stroke' ? `stroke@${String((ctx as never as { lineWidth: number }).lineWidth)}` : k);
+          void a;
+        };
+      },
+      set(t, k: string, v) {
+        if (k === 'filter') filters.push(v);
+        t[k] = v;
+        return true;
+      },
+      has: () => true,
+    }) as unknown as CanvasRenderingContext2D;
+    return { ctx, calls, filters };
+  }
+
+  it('only blurs shadows when softShadows is requested', () => {
+    const { map } = generateWorld(4, 'river');
+    const off = recorder();
+    drawStaticWorld(off.ctx, map, 0, 0, 512, 512, null, { softShadows: false });
+    expect(off.filters.some((f) => String(f).includes('blur'))).toBe(false);
+    const on = recorder();
+    drawStaticWorld(on.ctx, map, 0, 0, 2000, 2000, null, { softShadows: true });
+    expect(on.filters.some((f) => String(f).includes('blur'))).toBe(true);
+  });
+
+  it('clips paths to land zones on ocean maps before stroking them', () => {
+    const { map } = generateWorld(4, 'islands');
+    expect(map.baseTerrain).toBe('water');
+    const detail = generateGroundDetail(map);
+    const rec = recorder();
+    drawStaticWorld(rec.ctx, map, 0, 0, 100000, 100000, detail);
+    const clip = rec.calls.indexOf('clip');
+    const pathStroke = rec.calls.indexOf('stroke@34');
+    expect(clip).toBeGreaterThan(-1);
+    expect(pathStroke).toBeGreaterThan(clip);
   });
 });

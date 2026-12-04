@@ -133,6 +133,7 @@ export class GameRenderer {
         wl + CHUNK_SIZE + CHUNK_BAKE_PAD,
         wt + CHUNK_SIZE + CHUNK_BAKE_PAD,
         this.groundDetail,
+        { softShadows: true },
       );
     });
     this.pipeline = new RenderPipeline(this.buildLayers());
