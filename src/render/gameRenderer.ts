@@ -21,7 +21,7 @@ import { BIOME_PALETTES } from './palette';
 import { PlayerAnimator } from './playerAnimator';
 import { FrameStats, RenderPipeline, type RenderFrame, type RenderLayer } from './pipeline';
 import { QUALITY_PRESETS, QualityGovernor, type GraphicsQuality } from './quality';
-import { defaultCanvasFactory, type CanvasFactory } from './spriteCache';
+import { SpriteCache, defaultCanvasFactory, type CanvasFactory } from './spriteCache';
 import {
   drawStaticWorld,
   renderStealthBushes,
@@ -112,10 +112,13 @@ export class GameRenderer {
   private renderTime = 0;
   private canopyFade = new Float32Array(0);
   private leafTimers = new Map<string, number>();
+  private wakeTimers = new Map<string, number>();
+  private readonly sprites: SpriteCache;
   private debug = false;
 
   constructor(ctx: CanvasRenderingContext2D, settings: RenderSettings, factory: CanvasFactory = defaultCanvasFactory) {
     this.ctx = ctx;
+    this.sprites = new SpriteCache(factory);
     this.effects = new EffectsPool(factory);
     this.animator = new PlayerAnimator({
       onFootstep: (x, y, inWater) => this.effects.spawnFootstep(x, y, inWater, this.dustColor()),
@@ -168,6 +171,27 @@ export class GameRenderer {
     this.effects.particles.setCapacity(QUALITY_PRESETS[s.quality].maxParticles);
   }
 
+  /** Swim wake: one pale particle behind each fast-moving swimmer every 0.08 s. */
+  private emitWakes(players: readonly SnapshotPlayer[]): void {
+    for (const p of players) {
+      if (!p.inWater) continue;
+      const a = this.animator.get(p.id);
+      if (!a || a.speed <= 30) continue;
+      const next = this.wakeTimers.get(p.id) ?? 0;
+      if (this.renderTime < next) continue;
+      this.wakeTimers.set(p.id, this.renderTime + 0.08);
+      this.effects.particles.spawn({
+        x: a.x - Math.cos(a.moveAngle) * 10,
+        y: a.y - Math.sin(a.moveAngle) * 10,
+        vx: -Math.cos(a.moveAngle) * 12,
+        vy: -Math.sin(a.moveAngle) * 12,
+        size: 3,
+        color: '#e0f2fe',
+        life: 0.6,
+      });
+    }
+  }
+
   /** One leaf particle per 0.15 s per rustling bush. */
   private emitLeaf(b: { id: string; x: number; y: number; r: number }, t: number, map: MapData): void {
     const next = this.leafTimers.get(b.id) ?? 0;
@@ -193,6 +217,7 @@ export class GameRenderer {
     this.groundDetail = generateGroundDetail(map);
     this.canopyFade = new Float32Array(this.groundDetail.canopies.length);
     this.leafTimers.clear();
+    this.wakeTimers.clear();
     this.key = `${map.seed}_${map.mapId}`;
     this.camera.snapTo(map.flightPath.planeX, map.flightPath.planeY);
     this.effects.clear();
@@ -295,6 +320,7 @@ export class GameRenderer {
     this.decals.update(dt);
     this.floatingText.update(dt);
     this.animator.update(snap.players, dt, this.renderTime);
+    this.emitWakes(snap.players);
 
     const viewW = this.viewW;
     const viewH = this.viewH;
@@ -361,7 +387,7 @@ export class GameRenderer {
 
     return [
       world('world-static', (f) => this.drawWorldStatic(f)),
-      world('water-anim', (f) => renderWaterAnimation(f.ctx, f.map, f.left, f.top, f.right, f.bottom, f.snap.elapsed)),
+      world('water-anim', (f) => renderWaterAnimation(f.ctx, f.map, f.left, f.top, f.right, f.bottom, f.snap.elapsed, f.quality.ambient ? this.sprites.getCausticTile() : null)),
       world('decals', (f) => this.decals.render(f.ctx, f.left, f.top, f.right, f.bottom)),
       world('loot-props', (f) => renderPropsAndLoot(f.ctx, f.snap, f.left, f.top, f.right, f.bottom)),
       world('walls-rocks', (f) => renderWallsAndRocks(f.ctx, f.map, f.left, f.top, f.right, f.bottom)),

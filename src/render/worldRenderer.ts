@@ -320,7 +320,9 @@ export function renderWaterAnimation(
   right: number,
   bottom: number,
   timeSec: number,
+  causticTile: CanvasImageSource | null = null,
 ): void {
+  const pattern = causticTile ? ctx.createPattern(causticTile, 'repeat') : null;
   ctx.save();
   if (map.bridges.length > 0) {
     // Keep animation off bridge decks: even-odd clip of (big rect + bridge rects).
@@ -335,6 +337,8 @@ export function renderWaterAnimation(
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    if (pattern) drawCausticShimmer(ctx, wz, pattern, timeSec);
+    drawFoam(ctx, wz, timeSec);
     if (wz.shape === 'circle') {
       const pulse = (timeSec * 0.4) % 1;
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
@@ -354,6 +358,72 @@ export function renderWaterAnimation(
     }
     ctx.restore();
   }
+  ctx.restore();
+}
+
+/** Clip to the deep-water shape and fill with the scrolling caustic pattern. */
+function drawCausticShimmer(
+  ctx: CanvasRenderingContext2D,
+  wz: MapData['waterZones'][number],
+  pattern: CanvasPattern,
+  timeSec: number,
+): void {
+  ctx.save();
+  ctx.beginPath();
+  if (wz.shape === 'circle') {
+    ctx.arc(wz.x, wz.y, Math.max(8, wz.r - 12), 0, Math.PI * 2);
+  } else {
+    const x2 = wz.x2 ?? wz.x;
+    const y2 = wz.y2 ?? wz.y;
+    const hw = Math.max(16, wz.r * 2 - 22) / 2;
+    const len = Math.hypot(x2 - wz.x, y2 - wz.y) || 1;
+    const nx = (-(y2 - wz.y) / len) * hw;
+    const ny = ((x2 - wz.x) / len) * hw;
+    // Winding matches arc() so the capsule union clips as one shape.
+    ctx.moveTo(wz.x - nx, wz.y - ny);
+    ctx.lineTo(x2 - nx, y2 - ny);
+    ctx.lineTo(x2 + nx, y2 + ny);
+    ctx.lineTo(wz.x + nx, wz.y + ny);
+    ctx.closePath();
+    ctx.moveTo(wz.x + hw, wz.y);
+    ctx.arc(wz.x, wz.y, hw, 0, Math.PI * 2);
+    ctx.moveTo(x2 + hw, y2);
+    ctx.arc(x2, y2, hw, 0, Math.PI * 2);
+  }
+  ctx.clip();
+  const [x0, y0, x1, y1] = waterZoneBounds(wz);
+  const ox = timeSec * 8;
+  const oy = timeSec * 5;
+  ctx.translate(ox, oy);
+  ctx.fillStyle = pattern;
+  ctx.fillRect(x0 - ox, y0 - oy, x1 - x0, y1 - y0);
+  ctx.restore();
+}
+
+/** Animated dashed white foam line along the shallow edge. */
+function drawFoam(ctx: CanvasRenderingContext2D, wz: MapData['waterZones'][number], timeSec: number): void {
+  ctx.save();
+  ctx.globalAlpha = 0.35;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([10, 8]);
+  ctx.lineDashOffset = -timeSec * 6;
+  ctx.beginPath();
+  if (wz.shape === 'circle') {
+    ctx.arc(wz.x, wz.y, wz.r + 4, 0, Math.PI * 2);
+  } else {
+    const x2 = wz.x2 ?? wz.x;
+    const y2 = wz.y2 ?? wz.y;
+    const len = Math.hypot(x2 - wz.x, y2 - wz.y) || 1;
+    const off = wz.r + 4;
+    const nx = (-(y2 - wz.y) / len) * off;
+    const ny = ((x2 - wz.x) / len) * off;
+    ctx.moveTo(wz.x + nx, wz.y + ny);
+    ctx.lineTo(x2 + nx, y2 + ny);
+    ctx.moveTo(wz.x - nx, wz.y - ny);
+    ctx.lineTo(x2 - nx, y2 - ny);
+  }
+  ctx.stroke();
   ctx.restore();
 }
 

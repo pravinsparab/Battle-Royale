@@ -30,7 +30,8 @@ function run(bridges: unknown[]) {
 
 describe('renderWaterAnimation', () => {
   it('does not leak the river dash into a later pond ripple', () => {
-    expect(run([]).dashAtArc).toEqual([false]);
+    // Foam arc is dashed by design; the ripple arc (drawn last) must not inherit a dash.
+    expect(run([]).dashAtArc.at(-1)).toBe(false);
   });
   it('clips out bridges only when bridges exist', () => {
     expect(run([{ x: 150, y: 80, w: 60, h: 40, horizontal: true }]).log).toContain('clip');

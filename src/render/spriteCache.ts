@@ -1,3 +1,5 @@
+import { SeededRng } from '../sim/rng';
+
 export type CanvasFactory = (w: number, h: number) => HTMLCanvasElement | OffscreenCanvas;
 
 export const defaultCanvasFactory: CanvasFactory = (w, h) => {
@@ -16,7 +18,16 @@ interface SpriteCtx {
     x0: number, y0: number, r0: number, x1: number, y1: number, r1: number,
   ): CanvasGradient;
   fillRect(x: number, y: number, w: number, h: number): void;
+  strokeStyle?: string | CanvasGradient | CanvasPattern;
+  lineWidth?: number;
+  lineCap?: CanvasLineCap;
+  beginPath?(): void;
+  moveTo?(x: number, y: number): void;
+  bezierCurveTo?(a: number, b: number, c: number, d: number, e: number, f: number): void;
+  stroke?(): void;
 }
+
+const CAUSTIC_SIZE = 128;
 
 export class SpriteCache {
   private readonly sprites = new Map<string, CanvasImageSource>();
@@ -67,6 +78,46 @@ export class SpriteCache {
         grad.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, d, d);
+      }
+      s = canvas;
+      this.sprites.set(key, s);
+    }
+    return s;
+  }
+
+  /** Seamlessly tiling 128x128 tile of soft white curved strokes (water caustics). */
+  getCausticTile(): CanvasImageSource {
+    const key = 'caustic';
+    let s = this.sprites.get(key);
+    if (!s) {
+      const canvas = this.factory(CAUSTIC_SIZE, CAUSTIC_SIZE);
+      const ctx = canvas.getContext('2d') as SpriteCtx | null;
+      if (ctx && ctx.beginPath && ctx.moveTo && ctx.bezierCurveTo && ctx.stroke) {
+        const rng = new SeededRng(1234);
+        ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+        ctx.lineCap = 'round';
+        for (let i = 0; i < 14; i++) {
+          const x = rng.range(0, CAUSTIC_SIZE);
+          const y = rng.range(0, CAUSTIC_SIZE);
+          const len = rng.range(18, 40);
+          const a = rng.range(0, Math.PI * 2);
+          const bend = rng.range(-14, 14);
+          const ex = Math.cos(a) * len;
+          const ey = Math.sin(a) * len;
+          ctx.lineWidth = rng.range(1.5, 3);
+          // Draw wrapped copies so the tile repeats without seams.
+          for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+              const ox = x + dx * CAUSTIC_SIZE;
+              const oy = y + dy * CAUSTIC_SIZE;
+              ctx.beginPath();
+              ctx.moveTo(ox, oy);
+              ctx.bezierCurveTo(ox + ex * 0.3 - ey * bend / len, oy + ey * 0.3 + ex * bend / len,
+                ox + ex * 0.7 + ey * bend / len, oy + ey * 0.7 - ex * bend / len, ox + ex, oy + ey);
+              ctx.stroke();
+            }
+          }
+        }
       }
       s = canvas;
       this.sprites.set(key, s);

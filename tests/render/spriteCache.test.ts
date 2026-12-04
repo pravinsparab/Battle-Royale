@@ -8,6 +8,10 @@ function makeFactory() {
     createLinearGradient: () => ({ addColorStop() {} }),
     createRadialGradient: () => ({ addColorStop() {} }),
     fillRect() {},
+    beginPath() {},
+    moveTo() {},
+    bezierCurveTo() {},
+    stroke() {},
   };
   const factory = ((w: number, h: number) => {
     calls.n++;
@@ -40,5 +44,15 @@ describe('SpriteCache', () => {
     expect(c.size).toBe(1);
     c.clear();
     expect(c.size).toBe(0);
+  });
+});
+
+describe('SpriteCache caustic tile', () => {
+  it('getCausticTile is cached (factory called once)', () => {
+    const { factory, calls } = makeFactory();
+    const c = new SpriteCache(factory);
+    const a = c.getCausticTile();
+    expect(c.getCausticTile()).toBe(a);
+    expect(calls.n).toBe(1);
   });
 });
