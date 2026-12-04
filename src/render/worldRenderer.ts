@@ -2,6 +2,7 @@ import { BUSH_REVEAL_RADIUS, WORLD_SIZE } from '../sim/constants';
 import type { MapData } from '../sim/types';
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
 import { BIOME_PALETTES, PALETTE } from './palette';
+import { rockPolygon, type GroundDecal, type GroundDetail } from './groundDecals';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -36,6 +37,7 @@ export function drawStaticWorld(
   top: number,
   right: number,
   bottom: number,
+  detail?: GroundDetail | null,
 ): void {
   const biome = BIOME_PALETTES[map.mapId];
 
@@ -97,6 +99,9 @@ export function drawStaticWorld(
   }
   ctx.stroke();
 
+  // 3b. Seeded ground detail: dirt paths, POI pads, decals (anything overlapping the bake rect)
+  if (detail) drawGroundDetail(ctx, detail, biome.dust, left, top, right, bottom);
+
   // 4. Static water bands (sand bank / shallow / deep), culled
   for (const wz of map.waterZones) {
     if (!waterZoneVisible(wz, left, top, right, bottom)) continue;
@@ -147,7 +152,9 @@ export function drawStaticWorld(
     ctx.fillText(poi.name.toUpperCase(), poi.x, poi.y);
   }
 
-  // 8. Wall and rock shadows (under props and bodies)
+  // 8. Wall and rock shadows (under props and bodies); soft when ctx.filter is supported
+  const soft = 'filter' in ctx;
+  if (soft) ctx.filter = 'blur(4px)';
   ctx.fillStyle = PALETTE.shadow;
   for (const w of map.walls) {
     if (w.x + w.w < left || w.x > right || w.y + w.h < top || w.y > bottom) continue;
@@ -155,9 +162,134 @@ export function drawStaticWorld(
   }
   for (const r of map.rocks) {
     if (r.x + r.r < left || r.x - r.r > right || r.y + r.r < top || r.y - r.r > bottom) continue;
+    const poly = cachedRockPolygon(r, map.seed);
     ctx.beginPath();
-    ctx.arc(r.x + 5, r.y + 5, r.r, 0, Math.PI * 2);
+    poly.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x + 5, p.y + 5) : ctx.lineTo(p.x + 5, p.y + 5)));
+    ctx.closePath();
     ctx.fill();
+  }
+  if (soft) ctx.filter = 'none';
+}
+
+const rockPolyCache = new WeakMap<object, { seed: number; pts: { x: number; y: number }[] }>();
+function cachedRockPolygon(r: MapData['rocks'][number], seed: number): { x: number; y: number }[] {
+  const hit = rockPolyCache.get(r);
+  if (hit && hit.seed === seed) return hit.pts;
+  const pts = rockPolygon(r, seed);
+  rockPolyCache.set(r, { seed, pts });
+  return pts;
+}
+
+function drawDecal(ctx: Ctx2D, d: GroundDecal): void {
+  ctx.save();
+  ctx.translate(d.x, d.y);
+  ctx.rotate(d.rot);
+  const s = d.size;
+  switch (d.kind) {
+    case 'grass':
+      ctx.strokeStyle = `rgba(${40 + d.tint * 40 | 0}, ${110 + d.tint * 60 | 0}, 60, 0.45)`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (const dx of [-0.4, 0, 0.4]) {
+        ctx.moveTo(dx * s, s * 0.4);
+        ctx.lineTo(dx * s * 1.6, -s * 0.5);
+      }
+      ctx.stroke();
+      break;
+    case 'flower':
+      ctx.fillStyle = d.tint < 0.5 ? 'rgba(250, 204, 21, 0.7)' : 'rgba(244, 244, 245, 0.7)';
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * s * 0.3, Math.sin(a) * s * 0.3, s * 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(180, 83, 9, 0.8)';
+      ctx.beginPath();
+      ctx.arc(0, 0, s * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'crack':
+      ctx.strokeStyle = 'rgba(68, 40, 12, 0.3)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-s, 0);
+      ctx.lineTo(-s * 0.3, s * 0.25);
+      ctx.lineTo(s * 0.2, -s * 0.2);
+      ctx.lineTo(s, s * 0.1);
+      ctx.stroke();
+      break;
+    case 'pebble':
+      ctx.fillStyle = `rgba(${110 + d.tint * 50 | 0}, ${108 + d.tint * 40 | 0}, 100, 0.5)`;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, s * 0.4, s * 0.28, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'ripple':
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, s * 0.9, 0.2, Math.PI - 0.2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, s * 0.35, s * 0.5, 0.3, Math.PI - 0.3);
+      ctx.stroke();
+      break;
+    case 'leaf':
+      ctx.fillStyle = d.tint < 0.5 ? 'rgba(132, 160, 48, 0.55)' : 'rgba(180, 120, 40, 0.55)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, s * 0.5, s * 0.22, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+  }
+  ctx.restore();
+}
+
+function drawGroundDetail(
+  ctx: Ctx2D,
+  detail: GroundDetail,
+  dust: string,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+): void {
+  // Paths: round caps, culled by padded segment bbox so strokes cross chunk seams.
+  ctx.save();
+  ctx.strokeStyle = dust;
+  ctx.globalAlpha = 0.55;
+  ctx.lineCap = 'round';
+  for (const p of detail.paths) {
+    const h = p.width / 2;
+    if (Math.max(p.x1, p.x2) + h < left || Math.min(p.x1, p.x2) - h > right) continue;
+    if (Math.max(p.y1, p.y2) + h < top || Math.min(p.y1, p.y2) - h > bottom) continue;
+    ctx.lineWidth = p.width;
+    ctx.beginPath();
+    ctx.moveTo(p.x1, p.y1);
+    ctx.lineTo(p.x2, p.y2);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // POI pads: concrete with dashed painted lines.
+  for (const p of detail.pads) {
+    if (p.x + p.w < left || p.x > right || p.y + p.h < top || p.y > bottom) continue;
+    ctx.save();
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = '#6b7280';
+    ctx.fillRect(p.x, p.y, p.w, p.h);
+    ctx.globalAlpha = 0.5;
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([14, 10]);
+    ctx.strokeRect(p.x + 8, p.y + 8, p.w - 16, p.h - 16);
+    ctx.restore();
+  }
+
+  for (const d of detail.decals) {
+    const e = d.size * 1.2;
+    if (d.x + e < left || d.x - e > right || d.y + e < top || d.y - e > bottom) continue;
+    drawDecal(ctx, d);
   }
 }
 
@@ -269,6 +401,12 @@ export function renderWallsAndRocks(
     ctx.fillStyle =
       w.color ?? (w.kind === 'bunker' ? biome.bunkerFill : biome.wallFill);
     ctx.fillRect(w.x, w.y, w.w, w.h);
+    // South side face (fill darkened ~35% toward black) and a light top edge give height.
+    const face = Math.min(6, w.h / 2);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.fillRect(w.x, w.y + w.h - face, w.w, face);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.fillRect(w.x, w.y, w.w, Math.min(2, w.h / 2));
     ctx.strokeStyle = PALETTE.wallBorder;
     ctx.lineWidth = 2.5;
     ctx.strokeRect(w.x, w.y, w.w, w.h);
@@ -288,17 +426,27 @@ export function renderWallsAndRocks(
   // Rocks
   for (const r of map.rocks) {
     if (r.x + r.r < left || r.x - r.r > right || r.y + r.r < top || r.y - r.r > bottom) continue;
+    const poly = cachedRockPolygon(r, map.seed);
     ctx.fillStyle = biome.rockFill;
     ctx.beginPath();
-    ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+    poly.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = PALETTE.rockBorder;
     ctx.lineWidth = 2.5;
+    ctx.lineJoin = 'round';
     ctx.stroke();
 
+    // Light facet: same polygon scaled to 0.68 and offset -0.14r.
     ctx.fillStyle = biome.rockLight;
     ctx.beginPath();
-    ctx.arc(r.x - r.r * 0.14, r.y - r.r * 0.14, r.r * 0.68, 0, Math.PI * 2);
+    poly.forEach((p, i) => {
+      const x = r.x + (p.x - r.x) * 0.68 - r.r * 0.14;
+      const y = r.y + (p.y - r.y) * 0.68 - r.r * 0.14;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';

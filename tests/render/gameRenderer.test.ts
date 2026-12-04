@@ -14,7 +14,19 @@ const fakeFactory: CanvasFactory = () =>
   ({ width: 0, height: 0, getContext: () => stubCtx() }) as unknown as HTMLCanvasElement;
 
 function makeMap(seed: number, mapId: string): MapData {
-  return { seed, mapId, flightPath: { planeX: 100, planeY: 200 } } as unknown as MapData;
+  return {
+    seed,
+    mapId,
+    baseTerrain: 'land',
+    landZones: [],
+    waterZones: [],
+    bridges: [],
+    walls: [],
+    rocks: [],
+    bushes: [],
+    pois: [],
+    flightPath: { planeX: 100, planeY: 200 },
+  } as unknown as MapData;
 }
 
 function makeRenderer(): GameRenderer {

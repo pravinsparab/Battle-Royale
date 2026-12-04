@@ -2,6 +2,7 @@ import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
 import { getVisionRange } from '../sim/constants';
 import type { MapData, SimEvent } from '../sim/types';
 import { Camera } from './camera';
+import { generateGroundDetail, type GroundDetail } from './groundDecals';
 import { CHUNK_SIZE, WorldChunkCache } from './chunkCache';
 import { TransientDecals } from './decals';
 import { drawDebugOverlay } from './debugOverlay';
@@ -104,6 +105,7 @@ export class GameRenderer {
   private currentSettings: RenderSettings;
   private governor: QualityGovernor;
   private map: MapData | null = null;
+  private groundDetail: GroundDetail | null = null;
   private key = '';
   private smoothVisionRadius = DEFAULT_VISION;
   private renderTime = 0;
@@ -130,6 +132,7 @@ export class GameRenderer {
         wt - CHUNK_BAKE_PAD,
         wl + CHUNK_SIZE + CHUNK_BAKE_PAD,
         wt + CHUNK_SIZE + CHUNK_BAKE_PAD,
+        this.groundDetail,
       );
     });
     this.pipeline = new RenderPipeline(this.buildLayers());
@@ -163,6 +166,7 @@ export class GameRenderer {
 
   resetForMatch(map: MapData): void {
     this.map = map;
+    this.groundDetail = generateGroundDetail(map);
     this.key = `${map.seed}_${map.mapId}`;
     this.camera.snapTo(map.flightPath.planeX, map.flightPath.planeY);
     this.effects.clear();
@@ -309,7 +313,7 @@ export class GameRenderer {
       this.chunkCache.setContext(this.key, Math.min(dpr, MAX_CHUNK_SCALE));
       this.chunkCache.draw(f.ctx, f.left, f.top, f.right, f.bottom);
     } else {
-      drawStaticWorld(f.ctx, f.map, f.left, f.top, f.right, f.bottom);
+      drawStaticWorld(f.ctx, f.map, f.left, f.top, f.right, f.bottom, this.groundDetail);
     }
   }
 
