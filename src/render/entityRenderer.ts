@@ -11,6 +11,7 @@ import {
 } from '../sim/constants';
 import type { BushCircle, SimEvent } from '../sim/types';
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
+import { getHandPose, heldKindForSlot } from './handPoses';
 import { drawHeldItemInHands, renderLootToken } from './itemIcons';
 import { PALETTE } from './palette';
 import { ParticlePool } from './particlePool';
@@ -447,7 +448,9 @@ function renderPlayerAvatar(ctx: CanvasRenderingContext2D, p: SnapshotPlayer, is
   const slot = p.inventory.activeSlot;
   const activeGun = slot === 0 || slot === 1 ? p.inventory.guns[slot]?.id ?? null : null;
   if (!p.inWater) {
-    drawHeldItemInHands(ctx, slot, activeGun, p.inventory.throwableType, p.color);
+    const kind = heldKindForSlot(slot, activeGun);
+    const pose = getHandPose(kind, { recoil: 0, reloadProgress: null, throwT: 0, healProgress: null, walkPhase: 0, speed01: 0 });
+    drawHeldItemInHands(ctx, kind, activeGun, p.inventory.throwableType, p.color, pose);
   }
   drawFighterBody(ctx, p.skin ?? 'ranger', p.color, (p.armorLevel ?? 0) as VestLevel, isLocal);
 
