@@ -85,3 +85,18 @@ describe('WorldChunkCache', () => {
     expect(bake).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('WorldChunkCache capacity growth', () => {
+  it('a view spanning 20 chunks does not thrash a 16-entry cache', () => {
+    const factory = () =>
+      ({ width: 1, height: 1, getContext: () => ({ scale() {}, translate() {} }) }) as unknown as HTMLCanvasElement;
+    const cache = new WorldChunkCache(factory, () => {}, 16);
+    const ctx = { drawImage() {} } as unknown as CanvasRenderingContext2D;
+    // 5 x 4 = 20 chunks
+    cache.setContext('m', 1);
+    cache.draw(ctx, 0, 0, 2559, 2047);
+    cache.draw(ctx, 0, 0, 2559, 2047);
+    expect(cache.misses).toBe(20);
+    expect(cache.hits).toBe(20);
+  });
+});

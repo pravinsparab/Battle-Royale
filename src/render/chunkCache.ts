@@ -28,12 +28,17 @@ export class LruCache<V> {
   private readonly map = new Map<string, V>();
 
   constructor(
-    private readonly max: number,
+    private max: number,
     private readonly onEvict?: (v: V) => void,
   ) {}
 
   get size(): number {
     return this.map.size;
+  }
+
+  /** Raise capacity (never lowers it). */
+  grow(max: number): void {
+    if (max > this.max) this.max = max;
   }
 
   get(k: string): V | undefined {
@@ -77,7 +82,10 @@ export class WorldChunkCache {
     private readonly bake: (ctx: AnyCtx, worldLeft: number, worldTop: number) => void,
     max = 16,
   ) {
-    this.chunks = new LruCache(max);
+    this.chunks = new LruCache(max, (c) => {
+      c.width = 0;
+      c.height = 0;
+    });
   }
 
   /** Map identity and bake scale are both part of the cache key; any change discards all chunks. */
@@ -89,7 +97,9 @@ export class WorldChunkCache {
   }
 
   draw(ctx: CanvasRenderingContext2D, left: number, top: number, right: number, bottom: number): void {
-    for (const { cx, cy, key } of visibleChunks(left, top, right, bottom)) {
+    const visible = visibleChunks(left, top, right, bottom);
+    this.chunks.grow(visible.length + 4);
+    for (const { cx, cy, key } of visible) {
       let chunk = this.chunks.get(key);
       if (chunk) {
         this.hits++;

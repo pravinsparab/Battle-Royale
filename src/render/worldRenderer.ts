@@ -172,10 +172,19 @@ export function renderWaterAnimation(
   timeSec: number,
 ): void {
   ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
+  if (map.bridges.length > 0) {
+    // Keep animation off bridge decks: even-odd clip of (big rect + bridge rects).
+    const pad = 4096;
+    ctx.beginPath();
+    ctx.rect(left - pad, top - pad, right - left + pad * 2, bottom - top + pad * 2);
+    for (const b of map.bridges) ctx.rect(b.x, b.y, b.w, b.h);
+    ctx.clip('evenodd');
+  }
   for (const wz of map.waterZones) {
     if (!waterZoneVisible(wz, left, top, right, bottom)) continue;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     if (wz.shape === 'circle') {
       const pulse = (timeSec * 0.4) % 1;
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
@@ -193,6 +202,7 @@ export function renderWaterAnimation(
       ctx.lineTo(wz.x2 ?? wz.x, wz.y2 ?? wz.y);
       ctx.stroke();
     }
+    ctx.restore();
   }
   ctx.restore();
 }
