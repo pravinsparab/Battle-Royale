@@ -1,3 +1,4 @@
+import type { GraphicsQuality } from '../render/quality';
 import { AVATAR_COLORS, type FighterSkinId, type MapSelectionId } from '../sim/constants';
 
 const STORAGE_KEY = 'br_minimalist_profile_v1';
@@ -9,6 +10,8 @@ export interface PlayerProfile {
   skin: FighterSkinId;
   mapPreference: MapSelectionId;
   muted: boolean;
+  graphicsQuality: GraphicsQuality;
+  showDamageNumbers: boolean;
   stats: {
     matchesPlayed: number;
     wins: number;
@@ -30,6 +33,8 @@ export function loadProfile(): PlayerProfile {
           skin: parsed.skin || 'ranger',
           mapPreference: parsed.mapPreference || 'random',
           muted: Boolean(parsed.muted),
+          graphicsQuality: parsed.graphicsQuality === 'low' || parsed.graphicsQuality === 'medium' ? parsed.graphicsQuality : 'high',
+          showDamageNumbers: parsed.showDamageNumbers !== false,
           stats: {
             matchesPlayed: parsed.stats?.matchesPlayed ?? 0,
             wins: parsed.stats?.wins ?? 0,
@@ -49,6 +54,8 @@ export function loadProfile(): PlayerProfile {
     skin: 'ranger',
     mapPreference: 'random',
     muted: false,
+    graphicsQuality: 'high',
+    showDamageNumbers: true,
     stats: {
       matchesPlayed: 0,
       wins: 0,

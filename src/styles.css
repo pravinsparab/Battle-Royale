@@ -142,6 +142,10 @@ input:focus-visible {
   transition: border-color 0.12s ease, background-color 0.12s ease;
 }
 
+select.btn-utility {
+  cursor: pointer;
+}
+
 .btn-utility:hover {
   border-color: var(--accent-volt);
   background: #1b2232;

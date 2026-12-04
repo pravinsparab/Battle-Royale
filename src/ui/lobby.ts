@@ -13,6 +13,7 @@ export interface LobbyCallbacks {
   onStartP2PMatch: () => void;
   onLeaveRoom: () => void;
   onToggleMute: (muted: boolean) => void;
+  onSettingsChange: (profile: PlayerProfile) => void;
 }
 
 export class LobbyUI {
@@ -100,6 +101,12 @@ export class LobbyUI {
           </div>
           <div class="topbar-actions">
             <button type="button" id="btn-open-guide" class="btn-utility">FIELD GUIDE</button>
+            <select id="sel-quality" class="btn-utility" aria-label="Graphics quality">
+              <option value="low"${this.profile.graphicsQuality === 'low' ? ' selected' : ''}>GFX: LOW</option>
+              <option value="medium"${this.profile.graphicsQuality === 'medium' ? ' selected' : ''}>GFX: MEDIUM</option>
+              <option value="high"${this.profile.graphicsQuality === 'high' ? ' selected' : ''}>GFX: HIGH</option>
+            </select>
+            <button type="button" id="btn-dmgnums" class="btn-utility" aria-pressed="${this.profile.showDamageNumbers}">${this.profile.showDamageNumbers ? 'DMG NUMBERS: ON' : 'DMG NUMBERS: OFF'}</button>
             <button type="button" id="btn-mute" class="btn-utility" aria-pressed="${!this.profile.muted}">${this.profile.muted ? 'SOUND: OFF' : 'SOUND: ON'}</button>
           </div>
         </header>
@@ -245,6 +252,20 @@ export class LobbyUI {
       });
     });
 
+    this.root.querySelector('#sel-quality')?.addEventListener('change', (e) => {
+      const v = (e.target as HTMLSelectElement).value;
+      this.profile.graphicsQuality = v === 'low' || v === 'medium' ? v : 'high';
+      saveProfile(this.profile);
+      this.callbacks.onSettingsChange(this.profile);
+    });
+    const dmgBtn = this.root.querySelector<HTMLButtonElement>('#btn-dmgnums');
+    dmgBtn?.addEventListener('click', () => {
+      this.profile.showDamageNumbers = !this.profile.showDamageNumbers;
+      dmgBtn.setAttribute('aria-pressed', String(this.profile.showDamageNumbers));
+      dmgBtn.textContent = this.profile.showDamageNumbers ? 'DMG NUMBERS: ON' : 'DMG NUMBERS: OFF';
+      saveProfile(this.profile);
+      this.callbacks.onSettingsChange(this.profile);
+    });
     this.root.querySelector('#btn-mute')?.addEventListener('click', () => {
       this.profile.muted = !this.profile.muted;
       saveProfile(this.profile);

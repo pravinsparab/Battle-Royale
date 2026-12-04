@@ -66,6 +66,9 @@ const lobby = new LobbyUI(lobbyRoot, profile, {
   onStartP2PMatch: () => transport?.startMatch?.(),
   onLeaveRoom: () => teardownTransport(),
   onToggleMute: (muted) => audio.setMuted(muted),
+  onSettingsChange: (p) => {
+    profile = p;
+  },
 });
 
 const hud = new HudUI(hudRoot, {
