@@ -19,7 +19,7 @@ import { getHandPose, heldKindForSlot, muzzleOffset, type HandPose } from './han
 import { drawHeldItemInHands, renderLootToken } from './itemIcons';
 import { PALETTE } from './palette';
 import { ParticlePool, SHAPE_RECT } from './particlePool';
-import type { AnimState } from './playerAnimator';
+import { DAMAGE_PIP_WINDOW, type AnimState } from './playerAnimator';
 import { QUALITY_PRESETS } from './quality';
 import { SpriteCache, defaultCanvasFactory, type CanvasFactory } from './spriteCache';
 import { drawFighterBody } from './playerSkins';
@@ -42,6 +42,7 @@ export interface MuzzleFlash {
   angle: number;
   size: number;
   frames: number;
+  ownerId: string;
 }
 
 export const MUZZLE_FLASH_SIZE: Record<GunId, number> = { pistol: 8, smg: 7, ar: 9, shotgun: 13, sniper: 14 };
@@ -69,7 +70,9 @@ export class EffectsPool {
   hitmarkerColor = '#ffffff';
   damageArcTimer = 0;
   damageArcAngle = 0;
-  private pendingCasings: { x: number; y: number; angle: number; delay: number }[] = [];
+  private pendingCasings: { x: number; y: number; angle: number; delay: number; ownerId: string }[] = [];
+  /** Set by GameRenderer: true when the shooter is hidden from the viewer (bush / out of vision). */
+  isOwnerHidden: ((ownerId: string) => boolean) | null = null;
   private readonly sprites: SpriteCache;
 
   constructor(factory: CanvasFactory = defaultCanvasFactory) {
@@ -97,12 +100,13 @@ export class EffectsPool {
           angle: ev.angle,
           size: MUZZLE_FLASH_SIZE[ev.weaponId],
           frames: MUZZLE_FLASH_FRAMES,
+          ownerId: ev.ownerId,
         });
-        if (this.casingsEnabled) {
+        if (this.casingsEnabled && !this.isOwnerHidden?.(ev.ownerId)) {
           const px = cx + cos * CASING_PORT;
           const py = cy + sin * CASING_PORT;
           if (ev.weaponId === 'shotgun') {
-            this.pendingCasings.push({ x: px, y: py, angle: ev.angle, delay: SHOTGUN_PUMP_DELAY });
+            this.pendingCasings.push({ x: px, y: py, angle: ev.angle, delay: SHOTGUN_PUMP_DELAY, ownerId: ev.ownerId });
           } else {
             this.spawnCasing(px, py, ev.angle);
           }
@@ -237,7 +241,7 @@ export class EffectsPool {
       const c = this.pendingCasings[i];
       c.delay -= dt;
       if (c.delay <= 0) {
-        this.spawnCasing(c.x, c.y, c.angle);
+        if (!this.isOwnerHidden?.(c.ownerId)) this.spawnCasing(c.x, c.y, c.angle);
         this.pendingCasings.splice(i, 1);
       }
     }
@@ -281,6 +285,11 @@ export class EffectsPool {
   private renderMuzzleFlashes(ctx: CanvasRenderingContext2D): void {
     for (let i = this.muzzleFlashes.length - 1; i >= 0; i--) {
       const f = this.muzzleFlashes[i];
+      if (this.isOwnerHidden?.(f.ownerId)) {
+        f.frames -= 1;
+        if (f.frames <= 0) this.muzzleFlashes.splice(i, 1);
+        continue;
+      }
       const glowR = f.size * 2;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -424,6 +433,20 @@ export function renderPropsAndLoot(
 }
 
 let spriteCache: SpriteCache | null = null;
+/** Alive player with the most kills (>= 1); ties go to the earlier index. */
+export function killLeaderId(players: SnapshotPlayer[]): string | null {
+  let best: SnapshotPlayer | null = null;
+  for (const p of players) {
+    if (!p.alive || p.kills < 1) continue;
+    if (!best || p.kills > best.kills) best = p;
+  }
+  return best ? best.id : null;
+}
+
+export function shouldShowHealthPip(anim: AnimState | undefined, now: number): boolean {
+  return !!anim && now - anim.lastDamagedAt <= DAMAGE_PIP_WINDOW;
+}
+
 function sprites(): SpriteCache {
   return (spriteCache ??= new SpriteCache(defaultCanvasFactory));
 }
@@ -437,6 +460,7 @@ export function renderPlayersAndCombat(
   anims: (id: string) => AnimState | undefined,
   timeSec: number,
 ): void {
+  const leaderId = killLeaderId(snap.players);
   const visionRadius =
     visionRadiusOverride ??
     (viewer ? getVisionRange(viewer.inventory, viewer.inPlane || viewer.isParachuting) : 1800);
@@ -494,7 +518,7 @@ export function renderPlayersAndCombat(
     if (isHiddenFromViewer(p, viewer, bushes, visionRadius)) continue;
     const anim = anims(p.id);
     if (anim) renderDashGhosts(ctx, anim, p.color);
-    renderPlayerAvatar(ctx, p, anim, viewer?.id === p.id, timeSec, null);
+    renderPlayerAvatar(ctx, p, anim, viewer?.id === p.id, timeSec, leaderId);
     if (anim && anim.canopyFoldT > 0) renderCanopyFold(ctx, p, anim.canopyFoldT);
   }
 
@@ -565,7 +589,7 @@ export function renderPlayersAndCombat(
   }
 }
 
-function isHiddenFromViewer(
+export function isHiddenFromViewer(
   target: SnapshotPlayer,
   viewer: SnapshotPlayer | undefined,
   bushes: BushCircle[],
@@ -637,7 +661,6 @@ function renderPlayerAvatar(
   timeSec: number,
   leaderId: string | null,
 ): void {
-  void leaderId; // Leader crown arrives with Task 10.
   const aim = anim ? anim.smoothAim : p.aimAngle;
   const speed01 = anim ? Math.min(1, Math.max(0, anim.speed / BASE_MOVE_SPEED)) : 0;
   const walkPhase = anim?.walkPhase ?? 0;
@@ -657,6 +680,16 @@ function renderPlayerAvatar(
       ctx.stroke();
     }
   } else {
+    if (isLocal) {
+      // Local halo under the shadow
+      ctx.save();
+      ctx.globalAlpha = 0.2;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(0, 0, PLAYER_RADIUS + 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     // Drop shadow on dry land / bridge
     ctx.fillStyle = PALETTE.shadow;
     ctx.beginPath();
@@ -734,15 +767,14 @@ function renderPlayerAvatar(
     speed01,
     hitFlash: anim?.hitFlash ?? 0,
   });
+  if (p.armorLevel > 0) drawVestPlates(ctx, p.armorLevel as VestLevel);
 
   ctx.restore();
 
-  // Name tag & mini health bar for other players
+  // Name pill, crown and health pip for other players
   if (!isLocal) {
-    ctx.font = '600 11px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.fillText(p.name, 0, -PLAYER_RADIUS - 10);
+    drawNameTag(ctx, p, p.id === leaderId);
+    if (shouldShowHealthPip(anim, timeSec)) drawHealthPip(ctx, p);
   } else if (p.reloadTimer > 0 || p.healTimer > 0) {
     const isReload = p.reloadTimer > 0;
     const slotId = p.inventory.activeSlot;
@@ -759,6 +791,100 @@ function renderPlayerAvatar(
     ctx.stroke();
   }
 
+  ctx.restore();
+}
+
+const PIP_W = 30;
+const PIP_H = 3;
+const NAME_Y = -PLAYER_RADIUS - 10;
+
+function drawVestPlates(ctx: CanvasRenderingContext2D, level: VestLevel): void {
+  const r = PLAYER_RADIUS;
+  const color = VEST_SPECS[level].color;
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.strokeStyle = '#0b0e14';
+  ctx.lineWidth = 1.2;
+  // Lv1: two shoulder plates
+  ctx.beginPath();
+  ctx.roundRect(-3, -r + 3, 8, 5, 2);
+  ctx.roundRect(-3, r - 8, 8, 5, 2);
+  ctx.fill();
+  ctx.stroke();
+  // Lv2: plus a back plate
+  if (level >= 2) {
+    ctx.beginPath();
+    ctx.roundRect(-r + 1, -5, 5, 10, 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  // Lv3: plus a gold-edged collar ring
+  if (level >= 3) {
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 3, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawNameTag(ctx: CanvasRenderingContext2D, p: SnapshotPlayer, crowned: boolean): void {
+  ctx.save();
+  ctx.font = '600 11px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const textW = ctx.measureText(p.name).width;
+  const crownW = crowned ? 12 : 0;
+  const padX = 6;
+  const w = textW + crownW + padX * 2;
+  const h = 15;
+  const x0 = -w / 2;
+  ctx.fillStyle = 'rgba(15,23,42,0.6)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x0, NAME_Y - h / 2, w, h, h / 2);
+  ctx.fill();
+  ctx.stroke();
+  let tx = x0 + padX;
+  if (crowned) {
+    // 3-point crown
+    const cx = tx;
+    const cy = NAME_Y;
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + 3);
+    ctx.lineTo(cx, cy - 3);
+    ctx.lineTo(cx + 3, cy);
+    ctx.lineTo(cx + 5, cy - 4);
+    ctx.lineTo(cx + 7, cy);
+    ctx.lineTo(cx + 10, cy - 3);
+    ctx.lineTo(cx + 10, cy + 3);
+    ctx.closePath();
+    ctx.fill();
+    tx += crownW;
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.fillText(p.name, tx, NAME_Y + 0.5);
+  ctx.restore();
+}
+
+function drawHealthPip(ctx: CanvasRenderingContext2D, p: SnapshotPlayer): void {
+  const y = NAME_Y + 10;
+  const x0 = -PIP_W / 2;
+  const hpRatio = Math.min(1, Math.max(0, p.hp / 100));
+  ctx.save();
+  ctx.fillStyle = 'rgba(15,23,42,0.7)';
+  ctx.fillRect(x0 - 1, y - 1, PIP_W + 2, PIP_H + 2);
+  // green (ratio 1) to red (ratio 0)
+  ctx.fillStyle = `hsl(${Math.round(hpRatio * 120)}, 75%, 48%)`;
+  ctx.fillRect(x0, y, PIP_W * hpRatio, PIP_H);
+  if (p.armorLevel > 0 && p.armor > 0) {
+    const vest = VEST_SPECS[p.armorLevel as VestLevel];
+    ctx.fillStyle = vest.color;
+    ctx.fillRect(x0, y + PIP_H + 1, PIP_W * Math.min(1, p.armor / vest.maxArmor), 2);
+  }
   ctx.restore();
 }
 

@@ -28,8 +28,28 @@ export function drawFighterBody(
   const r = PLAYER_RADIUS;
   const stride = Math.sin(anim.walkPhase) * anim.speed01;
   // Shoulders counter-swing along the facing axis; backpack sways side to side.
-  const swing = stride * SHOULDER_SWING;
-  const sway = stride * BACKPACK_SWAY;
+  const bobMul = skin === 'juggernaut' ? 1.6 : 1;
+  const swing = stride * SHOULDER_SWING * bobMul;
+  const sway = stride * BACKPACK_SWAY * bobMul;
+  const t = anim.timeSec;
+
+  if (skin === 'ace') {
+    // 3-segment scarf trailing -X, swaying with the walk cycle
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    let sx = -r + 2;
+    let sy = 0;
+    ctx.moveTo(sx, sy);
+    for (let i = 1; i <= 3; i++) {
+      sx -= 5;
+      sy = Math.sin(anim.walkPhase - i * 0.9) * 3 * i * (0.4 + anim.speed01);
+      ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+  }
 
   // 1. Tactical backpack at rear (-X)
   ctx.fillStyle = '#1e293b';
@@ -110,6 +130,18 @@ export function drawFighterBody(
     ctx.beginPath();
     ctx.roundRect(6, -8, 6, 16, 2.5);
     ctx.fill();
+
+    // Antenna from (-6,-10) swaying +/-0.2 rad
+    ctx.save();
+    ctx.translate(-6, -10);
+    ctx.rotate(Math.sin(t * 3) * 0.2);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -9);
+    ctx.stroke();
+    ctx.restore();
   } else if (skin === 'striker') {
     // Sleek glowing volt-lime cyber visor wrap
     ctx.fillStyle = '#0f172a';
@@ -124,6 +156,11 @@ export function drawFighterBody(
     ctx.beginPath();
     ctx.arc(1, 0, r - 4, -0.9, 0.9);
     ctx.stroke();
+
+    // Moving 2px scanline across the visor
+    const scanY = ((t * 0.8) % 1) * 14 - 7;
+    ctx.fillStyle = 'rgba(200,255,0,0.85)';
+    ctx.fillRect(2, scanY, 9, 2);
   } else if (skin === 'phantom') {
     // Stealth cowl seam + twin glowing night-vision optics
     ctx.strokeStyle = 'rgba(11, 14, 20, 0.55)';
@@ -133,11 +170,14 @@ export function drawFighterBody(
     ctx.lineTo(r - 4, 0);
     ctx.stroke();
 
+    ctx.save();
+    ctx.globalAlpha = 0.6 + 0.4 * Math.sin(4 * t);
     ctx.fillStyle = '#38bdf8';
     ctx.beginPath();
     ctx.arc(9, -4.5, 2.6, 0, Math.PI * 2);
     ctx.arc(9, 4.5, 2.6, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
   } else if (skin === 'juggernaut') {
     // Heavy face shield bar + center rivet plate
     ctx.fillStyle = '#1e293b';
@@ -159,7 +199,9 @@ export function drawFighterBody(
     ctx.roundRect(7, 1.5, 5.5, 7.5, 2);
     ctx.fill();
   } else if (skin === 'viper') {
-    // Rear aero fins + sharp crimson-eyed mask
+    // Rear aero fins (flicker at 8 Hz) + sharp crimson-eyed mask
+    ctx.save();
+    ctx.globalAlpha = Math.floor(t * 16) % 2 === 0 ? 1 : 0.55;
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
     ctx.moveTo(13, 0);
@@ -167,6 +209,7 @@ export function drawFighterBody(
     ctx.lineTo(3, 11);
     ctx.closePath();
     ctx.fill();
+    ctx.restore();
 
     ctx.fillStyle = '#fb7185';
     ctx.beginPath();

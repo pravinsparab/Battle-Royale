@@ -4,7 +4,7 @@ import type { MapData, SimEvent } from '../sim/types';
 import { Camera } from './camera';
 import { CHUNK_SIZE, WorldChunkCache } from './chunkCache';
 import { drawDebugOverlay } from './debugOverlay';
-import { EffectsPool, renderPlayersAndCombat, renderPropsAndLoot, renderScreenOverlays } from './entityRenderer';
+import { EffectsPool, isHiddenFromViewer, renderPlayersAndCombat, renderPropsAndLoot, renderScreenOverlays } from './entityRenderer';
 import { MinimapRenderer } from './minimapRenderer';
 import { BIOME_PALETTES } from './palette';
 import { PlayerAnimator } from './playerAnimator';
@@ -186,6 +186,10 @@ export class GameRenderer {
     this.smoothVisionRadius += (targetVision - this.smoothVisionRadius) * (1 - Math.exp(-10 * dt));
     this.renderTime += dt;
 
+    this.effects.isOwnerHidden = (id) => {
+      const shooter = snap.players.find((q) => q.id === id);
+      return !!shooter && isHiddenFromViewer(shooter, focus, map.bushes, this.smoothVisionRadius);
+    };
     this.effects.update(dt);
     this.animator.update(snap.players, dt, this.renderTime);
 
