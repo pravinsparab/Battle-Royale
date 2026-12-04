@@ -1,6 +1,10 @@
-import { AVATAR_COLORS, FIGHTER_SKINS, MAP_CONFIGS, type FighterSkinId, type MapSelectionId } from '../sim/constants';
+import { AVATAR_COLORS, FIGHTER_SKINS, MAP_CONFIGS, type FighterSkinId, type MapId, type MapSelectionId } from '../sim/constants';
+import { generateWorld } from '../sim/mapGen';
+import { getHandPose } from '../render/handPoses';
+import { drawHeldItemInHands } from '../render/itemIcons';
+import { bakeMapThumbnail } from '../render/minimapRenderer';
 import type { LobbyContender } from '../sim/engine';
-import { renderFighterBadgeSvg } from '../render/playerSkins';
+import { drawFighterBody, renderFighterBadgeSvg } from '../render/playerSkins';
 import { renderHowToPlayMarkup } from './howToPlay';
 import { saveProfile, type PlayerProfile } from './storage';
 
@@ -45,6 +49,7 @@ export class LobbyUI {
     });
 
     this.render();
+    if (!this.root.classList.contains('hidden')) this.startPreview();
   }
 
   setProfile(profile: PlayerProfile): void {
@@ -64,11 +69,55 @@ export class LobbyUI {
 
   show(): void {
     this.root.classList.remove('hidden');
+    this.startPreview();
   }
 
   hide(): void {
     this.guideOpen = false;
     this.root.classList.add('hidden');
+    this.stopPreview();
+  }
+
+  private previewRaf: number | null = null;
+  private previewStart = 0;
+
+  private startPreview(): void {
+    if (this.previewRaf !== null) return;
+    this.previewStart = performance.now();
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const tick = (now: number) => {
+      this.drawPreview((now - this.previewStart) / 1000, reduceMotion);
+      this.previewRaf = reduceMotion ? null : requestAnimationFrame(tick);
+    };
+    this.previewRaf = requestAnimationFrame(tick);
+  }
+
+  private stopPreview(): void {
+    if (this.previewRaf !== null) cancelAnimationFrame(this.previewRaf);
+    this.previewRaf = null;
+  }
+
+  private drawPreview(t: number, still: boolean): void {
+    const canvas = this.root.querySelector<HTMLCanvasElement>('#lobby-preview');
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const size = canvas.width;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, size, size);
+    ctx.translate(size / 2, size / 2);
+    ctx.scale(size / 180, size / 180);
+    drawPreviewReticle(ctx, still ? 0 : t);
+
+    const walkPhase = still ? 0 : t * PREVIEW_STRIDE_HZ * Math.PI * 2;
+    const aim = -0.55 + (still ? 0 : Math.sin(t * 0.5) * 0.6);
+    ctx.save();
+    ctx.scale(2.1, 2.1);
+    ctx.rotate(aim);
+    const speed01 = still ? 0 : PREVIEW_SPEED01;
+    const pose = getHandPose('ar', { recoil: 0, reloadProgress: null, throwT: 0, healProgress: null, walkPhase, speed01 });
+    drawHeldItemInHands(ctx, 'ar', 'ar', 'frag', this.profile.color, pose);
+    drawFighterBody(ctx, this.profile.skin, this.profile.color, 0, true, { timeSec: t, walkPhase, speed01, hitFlash: 0 });
+    ctx.restore();
   }
 
   private render(): void {
@@ -114,7 +163,7 @@ export class LobbyUI {
         <section class="console-frame">
           <div class="console-left">
             <div class="reticle-stage" aria-hidden="true">
-              ${renderFighterPreviewSvg(this.profile.skin, this.profile.color)}
+              <canvas id="lobby-preview" class="reticle-svg" width="360" height="360"></canvas>
             </div>
 
             <div class="identity-controls">
@@ -403,7 +452,7 @@ export class LobbyUI {
             .map(
               (m) => `
             <button type="button" class="map-btn ${selected === m.id ? 'active' : ''}" data-map="${m.id}" aria-pressed="${selected === m.id}">
-              <span class="map-dot" style="background:${m.accent}"></span>
+              ${m.id === 'random' ? `<span class="map-dot" style="background:${m.accent}"></span>` : `<img class="map-thumb" alt="" src="${mapThumbnailUrl(m.id)}" />`}
               <span>${m.label}</span>
             </button>`,
             )
@@ -414,25 +463,56 @@ export class LobbyUI {
   }
 }
 
-function renderFighterPreviewSvg(skin: FighterSkinId, color: string): string {
-  return `
-    <svg class="reticle-svg" viewBox="0 0 180 180">
-      <circle class="reticle-ring-outer" cx="90" cy="90" r="76" fill="none" stroke="#c8ff00" stroke-width="2" stroke-dasharray="18 10" />
-      <circle cx="90" cy="90" r="60" fill="rgba(200, 255, 0, 0.06)" stroke="rgba(200, 255, 0, 0.35)" stroke-width="1.5" />
-      <line x1="90" y1="6" x2="90" y2="24" stroke="#c8ff00" stroke-width="2" />
-      <line x1="90" y1="156" x2="90" y2="174" stroke="#c8ff00" stroke-width="2" />
-      <line x1="6" y1="90" x2="24" y2="90" stroke="#c8ff00" stroke-width="2" />
-      <line x1="156" y1="90" x2="174" y2="90" stroke="#c8ff00" stroke-width="2" />
-      <g transform="translate(90,90) rotate(-32) scale(1.22)">
-        <rect x="10" y="-4" width="26" height="8" rx="1.5" fill="#1e293b" stroke="#0b0e14" stroke-width="2" />
-        <rect x="36" y="-2.5" width="10" height="5" fill="#64748b" />
-        <rect x="20" y="4" width="5" height="6" fill="#f59e0b" />
-        <circle cx="17" cy="9" r="5.5" fill="${color}" stroke="#0b0e14" stroke-width="2" />
-        <circle cx="28" cy="-5.5" r="5.2" fill="${color}" stroke="#0b0e14" stroke-width="2" />
-        ${renderFighterBadgeSvg(skin, color)}
-      </g>
-    </svg>
-  `;
+const PREVIEW_SPEED01 = 0.6;
+const PREVIEW_STRIDE_HZ = 1.4;
+const THUMB_SEED = 1337;
+const THUMB_PX = 96;
+const thumbCache = new Map<MapId, string>();
+
+/** Real map overview baked once per map id (fixed seed) as a data URL for lobby map cards. */
+function mapThumbnailUrl(id: MapId): string {
+  let url = thumbCache.get(id);
+  if (!url) {
+    const canvas = bakeMapThumbnail(generateWorld(THUMB_SEED, id).map, THUMB_PX) as HTMLCanvasElement;
+    url = canvas.toDataURL();
+    thumbCache.set(id, url);
+  }
+  return url;
+}
+
+/** Lime targeting reticle behind the lobby fighter (180-unit space, centred). */
+function drawPreviewReticle(ctx: CanvasRenderingContext2D, t: number): void {
+  ctx.save();
+  ctx.strokeStyle = '#c8ff00';
+  ctx.lineWidth = 2;
+  ctx.save();
+  ctx.rotate((t / 18) * Math.PI * 2);
+  ctx.setLineDash([18, 10]);
+  ctx.beginPath();
+  ctx.arc(0, 0, 76, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(200, 255, 0, 0.06)';
+  ctx.strokeStyle = 'rgba(200, 255, 0, 0.35)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 60, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#c8ff00';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const [x1, y1, x2, y2] of [
+    [0, -84, 0, -66],
+    [0, 66, 0, 84],
+    [-84, 0, -66, 0],
+    [66, 0, 84, 0],
+  ]) {
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 function generateRoomCode(): string {

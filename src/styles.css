@@ -1021,3 +1021,12 @@ kbd {
   width: 22px;
   height: 12px;
 }
+
+.map-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 3px;
+  border: 1px solid var(--border-subtle);
+  image-rendering: auto;
+  flex-shrink: 0;
+}
