@@ -450,7 +450,7 @@ function renderPlayerAvatar(ctx: CanvasRenderingContext2D, p: SnapshotPlayer, is
   if (!p.inWater) {
     const kind = heldKindForSlot(slot, activeGun);
     const pose = getHandPose(kind, { recoil: 0, reloadProgress: null, throwT: 0, healProgress: null, walkPhase: 0, speed01: 0 });
-    drawHeldItemInHands(ctx, kind, activeGun, p.inventory.throwableType, p.color, pose);
+    drawHeldItemInHands(ctx, kind, activeGun, p.inventory.throwableType, p.color, pose, null, slot === 7 ? 'painkiller' : 'energy');
   }
   drawFighterBody(ctx, p.skin ?? 'ranger', p.color, (p.armorLevel ?? 0) as VestLevel, isLocal);
 

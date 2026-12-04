@@ -384,6 +384,7 @@ export function drawHeldItemInHands(
   playerColor: string,
   pose: HandPose,
   reloadProgress: number | null = null,
+  boosterId?: BoosterId,
 ): void {
   if (gunId && kind === gunId) {
     ctx.save();
@@ -427,7 +428,7 @@ export function drawHeldItemInHands(
     ctx.fillRect(18.5, -3.5, 2, 7);
     ctx.fillRect(16, -1, 7, 2);
   } else if (kind === 'booster') {
-    ctx.fillStyle = '#0ea5e9';
+    ctx.fillStyle = boosterId === 'painkiller' ? '#f97316' : '#0ea5e9';
     ctx.strokeStyle = OUTLINE;
     ctx.lineWidth = 1.6;
     ctx.fillRect(16, -5, 8, 10);
