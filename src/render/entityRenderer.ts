@@ -13,18 +13,9 @@ import type { BushCircle, SimEvent } from '../sim/types';
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
 import { drawHeldItemInHands, renderLootToken } from './itemIcons';
 import { PALETTE } from './palette';
+import { ParticlePool } from './particlePool';
+import { QUALITY_PRESETS } from './quality';
 import { drawFighterBody } from './playerSkins';
-
-export interface VisualParticle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  r: number;
-  color: string;
-  life: number;
-  maxLife: number;
-}
 
 export interface VisualRing {
   x: number;
@@ -37,7 +28,7 @@ export interface VisualRing {
 }
 
 export class EffectsPool {
-  particles: VisualParticle[] = [];
+  readonly particles = new ParticlePool(QUALITY_PRESETS.high.maxParticles);
   rings: VisualRing[] = [];
   hitmarkerTimer = 0;
   hitmarkerColor = '#ffffff';
@@ -47,29 +38,27 @@ export class EffectsPool {
   ingestEvents(events: SimEvent[], localPlayerId: string): void {
     for (const ev of events) {
       if (ev.type === 'SHOT_FIRED' && ev.weaponId !== 'fists') {
-        this.particles.push({
+        this.particles.spawn({
           x: ev.x,
           y: ev.y,
           vx: Math.cos(ev.angle) * 60,
           vy: Math.sin(ev.angle) * 60,
-          r: ev.weaponId === 'shotgun' ? 9 : 6,
+          size: ev.weaponId === 'shotgun' ? 9 : 6,
           color: '#fef08a',
           life: 0.08,
-          maxLife: 0.08,
         });
       } else if (ev.type === 'CRATE_BROKEN') {
         for (let i = 0; i < 6; i++) {
           const a = (i / 6) * Math.PI * 2 + Math.random() * 0.5;
           const sp = 70 + Math.random() * 90;
-          this.particles.push({
+          this.particles.spawn({
             x: ev.x,
             y: ev.y,
             vx: Math.cos(a) * sp,
             vy: Math.sin(a) * sp,
-            r: 4 + Math.random() * 3,
+            size: 4 + Math.random() * 3,
             color: PALETTE.crateFill,
             life: 0.35,
-            maxLife: 0.35,
           });
         }
       } else if (ev.type === 'EXPLOSION') {
@@ -85,15 +74,14 @@ export class EffectsPool {
         for (let i = 0; i < 14; i++) {
           const a = Math.random() * Math.PI * 2;
           const sp = 80 + Math.random() * 190;
-          this.particles.push({
+          this.particles.spawn({
             x: ev.x,
             y: ev.y,
             vx: Math.cos(a) * sp,
             vy: Math.sin(a) * sp,
-            r: 5 + Math.random() * 6,
+            size: 5 + Math.random() * 6,
             color: i % 2 === 0 ? '#ef4444' : '#fde047',
             life: 0.45,
-            maxLife: 0.45,
           });
         }
       } else if (ev.type === 'DASH') {
@@ -120,15 +108,7 @@ export class EffectsPool {
     if (this.hitmarkerTimer > 0) this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
     if (this.damageArcTimer > 0) this.damageArcTimer = Math.max(0, this.damageArcTimer - dt);
 
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.life -= dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vx *= 0.92;
-      p.vy *= 0.92;
-      if (p.life <= 0) this.particles.splice(i, 1);
-    }
+    this.particles.update(dt);
 
     for (let i = this.rings.length - 1; i >= 0; i--) {
       const r = this.rings[i];
@@ -151,15 +131,7 @@ export class EffectsPool {
       ctx.restore();
     }
 
-    for (const p of this.particles) {
-      ctx.save();
-      ctx.globalAlpha = p.life / p.maxLife;
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
+    this.particles.render(ctx);
   }
 }
 

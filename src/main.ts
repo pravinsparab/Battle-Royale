@@ -100,7 +100,7 @@ function startSoloMatch(p: PlayerProfile): void {
   profile = p;
   disconnectReason = null;
   matchStatsRecorded = false;
-  effects.particles = [];
+  effects.particles.clear();
   effects.rings = [];
   hud.reset();
 
@@ -129,7 +129,7 @@ function startP2PRoom(code: string, isHost: boolean, p: PlayerProfile): void {
   profile = p;
   disconnectReason = null;
   matchStatsRecorded = false;
-  effects.particles = [];
+  effects.particles.clear();
   effects.rings = [];
   hud.reset();
 
