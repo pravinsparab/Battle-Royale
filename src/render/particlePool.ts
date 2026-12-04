@@ -30,11 +30,11 @@ export type ParticleVisit = (
   additive: boolean,
 ) => void;
 
-/** Struct-of-arrays particle pool: fixed capacity, swap-remove, ring overwrite on overflow. */
+/** Struct-of-arrays particle pool: fixed capacity, swap-remove, oldest-overwrite on overflow. */
 export class ParticlePool {
   private cap = 0;
   private n = 0;
-  private cursor = 0; // next slot to overwrite when full
+  private seqCounter = 0; // monotonically increasing spawn order
   private px = new Float32Array(0);
   private py = new Float32Array(0);
   private vx = new Float32Array(0);
@@ -45,6 +45,7 @@ export class ParticlePool {
   private drag = new Float32Array(0);
   private rot = new Float32Array(0);
   private vrot = new Float32Array(0);
+  private seq = new Float64Array(0);
   private shape = new Uint8Array(0);
   private additive = new Uint8Array(0);
   private color: string[] = [];
@@ -76,17 +77,17 @@ export class ParticlePool {
           n: old.n,
           px: old.px, py: old.py, vx: old.vx, vy: old.vy, size: old.size, life: old.life,
           maxLife: old.maxLife, drag: old.drag, rot: old.rot, vrot: old.vrot,
-          shape: old.shape, additive: old.additive, color: old.color,
+          seq: old.seq, shape: old.shape, additive: old.additive, color: old.color,
         }
       : null;
     this.cap = cap;
     this.px = f(); this.py = f(); this.vx = f(); this.vy = f(); this.size = f(); this.life = f();
     this.maxLife = f(); this.drag = f(); this.rot = f(); this.vrot = f();
+    this.seq = new Float64Array(cap);
     this.shape = new Uint8Array(cap);
     this.additive = new Uint8Array(cap);
     this.color = new Array<string>(cap).fill('');
     this.n = 0;
-    this.cursor = 0;
     if (prev) {
       // Keep the most recently stored particles that fit.
       const keep = Math.min(prev.n, cap);
@@ -95,7 +96,7 @@ export class ParticlePool {
         this.vx[i] = prev.vx[i]; this.vy[i] = prev.vy[i];
         this.size[i] = prev.size[i]; this.life[i] = prev.life[i]; this.maxLife[i] = prev.maxLife[i];
         this.drag[i] = prev.drag[i]; this.rot[i] = prev.rot[i]; this.vrot[i] = prev.vrot[i];
-        this.shape[i] = prev.shape[i]; this.additive[i] = prev.additive[i]; this.color[i] = prev.color[i];
+        this.seq[i] = prev.seq[i]; this.shape[i] = prev.shape[i]; this.additive[i] = prev.additive[i]; this.color[i] = prev.color[i];
       }
       this.n = keep;
     }
@@ -106,9 +107,17 @@ export class ParticlePool {
     if (this.n < this.cap) {
       i = this.n++;
     } else {
-      i = this.cursor;
-      this.cursor = (this.cursor + 1) % this.cap;
+      // Full: overwrite the oldest particle (smallest spawn sequence).
+      i = 0;
+      let best = this.seq[0];
+      for (let j = 1; j < this.n; j++) {
+        if (this.seq[j] < best) {
+          best = this.seq[j];
+          i = j;
+        }
+      }
     }
+    this.seq[i] = this.seqCounter++;
     this.px[i] = p.x;
     this.py[i] = p.y;
     this.vx[i] = p.vx;
@@ -147,10 +156,9 @@ export class ParticlePool {
       this.vx[i] = this.vx[last]; this.vy[i] = this.vy[last];
       this.size[i] = this.size[last]; this.life[i] = this.life[last]; this.maxLife[i] = this.maxLife[last];
       this.drag[i] = this.drag[last]; this.rot[i] = this.rot[last]; this.vrot[i] = this.vrot[last];
-      this.shape[i] = this.shape[last]; this.additive[i] = this.additive[last]; this.color[i] = this.color[last];
+      this.seq[i] = this.seq[last]; this.shape[i] = this.shape[last]; this.additive[i] = this.additive[last]; this.color[i] = this.color[last];
     }
     this.color[last] = '';
-    if (this.cursor >= this.n && this.n > 0) this.cursor = 0;
   }
 
   forEach(cb: ParticleVisit): void {
@@ -215,6 +223,5 @@ export class ParticlePool {
 
   clear(): void {
     this.n = 0;
-    this.cursor = 0;
   }
 }
