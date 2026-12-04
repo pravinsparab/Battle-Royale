@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateGroundDetail, rockPolygon } from '../../src/render/groundDecals';
-import { drawStaticWorld } from '../../src/render/worldRenderer';
+import { bushRustle, drawStaticWorld } from '../../src/render/worldRenderer';
 import type { MapId } from '../../src/sim/constants';
 import { SimulationEngine } from '../../src/sim/engine';
 import { generateWorld } from '../../src/sim/mapGen';
@@ -139,5 +139,19 @@ describe('drawStaticWorld fixes', () => {
     const pathStroke = rec.calls.indexOf('stroke@34');
     expect(clip).toBeGreaterThan(-1);
     expect(pathStroke).toBeGreaterThan(clip);
+  });
+});
+
+describe('bushRustle', () => {
+  const bush = { id: 'b', x: 100, y: 100, r: 40 };
+  const player = (id: string, x: number, y: number, alive = true) => ({ id, x, y, alive }) as never;
+  const anims = (speed: number) => () => ({ speed }) as never;
+
+  it('is 1 for a moving player inside, 0 for stationary or outside', () => {
+    expect(bushRustle(bush, [player('a', 110, 100)], anims(120))).toBe(1);
+    expect(bushRustle(bush, [player('a', 110, 100)], anims(0))).toBe(0);
+    expect(bushRustle(bush, [player('a', 300, 100)], anims(120))).toBe(0);
+    expect(bushRustle(bush, [player('a', 110, 100, false)], anims(120))).toBe(0);
+    expect(bushRustle(bush, [player('a', 110, 100)], () => undefined)).toBe(0);
   });
 });

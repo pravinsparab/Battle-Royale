@@ -25,6 +25,7 @@ import { defaultCanvasFactory, type CanvasFactory } from './spriteCache';
 import {
   drawStaticWorld,
   renderStealthBushes,
+  renderCanopies,
   renderStormOverlay,
   renderVisionOverlay,
   renderWallsAndRocks,
@@ -109,6 +110,8 @@ export class GameRenderer {
   private key = '';
   private smoothVisionRadius = DEFAULT_VISION;
   private renderTime = 0;
+  private canopyFade = new Float32Array(0);
+  private leafTimers = new Map<string, number>();
   private debug = false;
 
   constructor(ctx: CanvasRenderingContext2D, settings: RenderSettings, factory: CanvasFactory = defaultCanvasFactory) {
@@ -165,9 +168,31 @@ export class GameRenderer {
     this.effects.particles.setCapacity(QUALITY_PRESETS[s.quality].maxParticles);
   }
 
+  /** One leaf particle per 0.15 s per rustling bush. */
+  private emitLeaf(b: { id: string; x: number; y: number; r: number }, t: number, map: MapData): void {
+    const next = this.leafTimers.get(b.id) ?? 0;
+    if (t < next) return;
+    this.leafTimers.set(b.id, t + 0.15);
+    const a = Math.random() * Math.PI * 2;
+    const d = Math.random() * b.r * 0.8;
+    this.effects.particles.spawn({
+      x: b.x + Math.cos(a) * d,
+      y: b.y + Math.sin(a) * d,
+      vx: (Math.random() * 2 - 1) * 40,
+      vy: -20 - Math.random() * 30,
+      size: 2.5,
+      color: BIOME_PALETTES[map.mapId].bushInner,
+      life: 0.6,
+      rot: a,
+      vrot: (Math.random() * 2 - 1) * 8,
+    });
+  }
+
   resetForMatch(map: MapData): void {
     this.map = map;
     this.groundDetail = generateGroundDetail(map);
+    this.canopyFade = new Float32Array(this.groundDetail.canopies.length);
+    this.leafTimers.clear();
     this.key = `${map.seed}_${map.mapId}`;
     this.camera.snapTo(map.flightPath.planeX, map.flightPath.planeY);
     this.effects.clear();
@@ -357,9 +382,34 @@ export class GameRenderer {
         this.floatingText.render(f.ctx);
       }),
       world('bushes', (f) =>
-        renderStealthBushes(f.ctx, f.map, f.focus, f.snap.players, f.left, f.top, f.right, f.bottom),
+        renderStealthBushes(
+          f.ctx,
+          f.map,
+          f.focus,
+          f.snap.players,
+          f.left,
+          f.top,
+          f.right,
+          f.bottom,
+          f.renderTime,
+          (id) => this.animator.get(id),
+          (b) => this.emitLeaf(b, f.renderTime, f.map),
+        ),
       ),
-      world('canopies', noop),
+      world('canopies', (f) =>
+        renderCanopies(
+          f.ctx,
+          this.groundDetail?.canopies ?? [],
+          f.focus,
+          f.left,
+          f.top,
+          f.right,
+          f.bottom,
+          f.renderTime,
+          this.canopyFade,
+          f.dt,
+        ),
+      ),
       world('vision', (f) => renderVisionOverlay(f.ctx, f.focus, f.visionRadius)),
       world('storm', (f) => renderStormOverlay(f.ctx, f.snap)),
       world('ambient', noop),

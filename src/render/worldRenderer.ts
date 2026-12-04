@@ -2,7 +2,9 @@ import { BUSH_REVEAL_RADIUS, WORLD_SIZE } from '../sim/constants';
 import type { MapData } from '../sim/types';
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
 import { BIOME_PALETTES, PALETTE } from './palette';
-import { rockPolygon, type GroundDecal, type GroundDetail } from './groundDecals';
+import { rockPolygon, type Canopy, type GroundDecal, type GroundDetail } from './groundDecals';
+import type { AnimState } from './playerAnimator';
+import type { BushCircle } from '../sim/types';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -472,6 +474,22 @@ export function renderWallsAndRocks(
   }
 }
 
+const RUSTLE_SPEED = 40;
+
+/** 1 when any alive player inside the bush is moving faster than RUSTLE_SPEED, else 0. */
+export function bushRustle(
+  bush: BushCircle,
+  players: SnapshotPlayer[],
+  anims: (id: string) => AnimState | undefined,
+): number {
+  for (const p of players) {
+    if (!p.alive || Math.hypot(p.x - bush.x, p.y - bush.y) > bush.r) continue;
+    const a = anims(p.id);
+    if (a && a.speed > RUSTLE_SPEED) return 1;
+  }
+  return 0;
+}
+
 export function renderStealthBushes(
   ctx: CanvasRenderingContext2D,
   map: MapData,
@@ -481,6 +499,9 @@ export function renderStealthBushes(
   top: number,
   right: number,
   bottom: number,
+  timeSec = 0,
+  anims: (id: string) => AnimState | undefined = () => undefined,
+  onRustle?: (bush: BushCircle) => void,
 ): void {
   const biome = BIOME_PALETTES[map.mapId];
 
@@ -511,14 +532,58 @@ export function renderStealthBushes(
     ctx.fill();
     ctx.stroke();
 
+    const rustle = bushRustle(b, players, anims);
+    if (rustle > 0) onRustle?.(b);
     ctx.fillStyle = biome.bushInner;
-    for (const [lx, ly, lr] of [
+    const leaves = [
       [-0.24, -0.22, 0.56],
       [0.24, -0.18, 0.45],
       [0.08, 0.24, 0.48],
-    ]) {
+    ];
+    for (let i = 0; i < leaves.length; i++) {
+      const [lx, ly, lr] = leaves[i];
+      const amp = 1.5 * (rustle > 0 ? 3 : 1);
+      const off = rustle > 0 ? amp * Math.sin(timeSec * Math.PI * 2 * 9 + i) : amp * Math.sin(timeSec * 1.3 + b.x * 0.01 + i);
       ctx.beginPath();
-      ctx.arc(b.x + b.r * lx, b.y + b.r * ly, b.r * lr, 0, Math.PI * 2);
+      ctx.arc(b.x + b.r * lx + off, b.y + b.r * ly, b.r * lr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+/** Per-canopy fade state: alpha eases to 0.25 while the focus player is under it. */
+export function renderCanopies(
+  ctx: CanvasRenderingContext2D,
+  canopies: Canopy[],
+  focus: SnapshotPlayer | undefined,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+  timeSec: number,
+  fade: Float32Array,
+  dt: number,
+): void {
+  const k = dt > 0 ? Math.min(1, dt / 0.2) : 0;
+  for (let i = 0; i < canopies.length; i++) {
+    const c = canopies[i];
+    const under = !!focus && focus.alive && Math.hypot(focus.x - c.x, focus.y - c.y) < c.r;
+    fade[i] += ((under ? 1 : 0) - fade[i]) * k;
+    if (c.x + c.r < left || c.x - c.r > right || c.y + c.r < top || c.y - c.r > bottom) continue;
+    const sway = Math.sin(timeSec * 0.8 + c.x * 0.01) * 1.2;
+    ctx.save();
+    ctx.globalAlpha = 0.85 - 0.6 * fade[i];
+    const blobs: [number, number, number, string][] = [
+      [0, 0, 1, '#1f5a32'],
+      [-0.3, -0.25, 0.62, '#2a6e3d'],
+      [0.32, -0.12, 0.55, '#2a6e3d'],
+      [0.05, 0.32, 0.58, '#25633a'],
+    ];
+    for (const [bx, by, br, col] of blobs) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(c.x + c.r * bx * 0.6 + sway, c.y + c.r * by * 0.6, c.r * br * (bx === 0 && by === 0 ? 0.8 : 0.6), 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
