@@ -167,4 +167,19 @@ describe('PlayerAnimator', () => {
     expect(an.get('b')).toBeUndefined();
     expect(an.lastPosition('a')).toBeDefined();
   });
+  it('treats a per-frame jump over 120 u as a teleport (R7)', () => {
+    const onFootstep = vi.fn();
+    const an = new PlayerAnimator({ onFootstep });
+    an.update([mk()], 0.016, 0);
+    an.update([mk({ x: 10 })], 0.016, 0.016);
+    const phaseBefore = an.get('a')!.walkPhase;
+    an.update([mk({ x: 500 })], 0.016, 0.032);
+    const s = an.get('a')!;
+    expect(s.x).toBe(500);
+    expect(s.walkPhase).toBe(phaseBefore);
+    expect(s.speed).toBe(0);
+    expect(onFootstep).not.toHaveBeenCalled();
+    an.update([mk({ x: 510 })], 0.016, 0.048);
+    expect(an.get('a')!.strideAcc).toBeCloseTo(20, 5);
+  });
 });

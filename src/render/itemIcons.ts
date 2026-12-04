@@ -321,38 +321,49 @@ function gunPart(ctx: CanvasRenderingContext2D, x: number, y: number, w: number,
   }
 }
 
-/** Draws the gun silhouette in gun-local space (hands excluded). Returns mag rect for the reload drop. */
-function drawGunBody(ctx: CanvasRenderingContext2D, gunId: GunId): { x: number; y: number; w: number; h: number } {
+interface MagRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  fill: string;
+}
+
+/**
+ * Draws the gun silhouette in gun-local space (hands excluded). Returns the mag rect + colour for the
+ * reload drop; `hideMag` omits a separately drawn magazine while the dropping one is shown.
+ */
+function drawGunBody(ctx: CanvasRenderingContext2D, gunId: GunId, hideMag = false): MagRect {
   if (gunId === 'pistol') {
     gunPart(ctx, 12, -3, 14, 6, '#334155', '#94a3b8'); // slide
     gunPart(ctx, 14, -1.5, 10, 3, '#94a3b8'); // lighter inner tone
     gunPart(ctx, 12, 1.5, 4, 5, '#1e293b'); // grip
     gunPart(ctx, 24, -4, 2, 1.5, '#cbd5e1'); // front sight
-    return { x: 12.5, y: 3, w: 3, h: 3 };
+    return { x: 12.5, y: 3, w: 3, h: 3, fill: '#1e293b' };
   }
   if (gunId === 'smg') {
     gunPart(ctx, 6, -2.5, 5, 5, '#475569'); // folded stock
     gunPart(ctx, 10, -4, 17, 8, '#1e293b', '#64748b');
     gunPart(ctx, 27, -2, 5, 4, '#64748b'); // barrel
     gunPart(ctx, 12, 3, 3.5, 4, '#1e293b'); // grip
-    gunPart(ctx, 16, 4, 4, 6, '#475569'); // side mag
+    if (!hideMag) gunPart(ctx, 16, 4, 4, 6, '#475569'); // side mag
     gunPart(ctx, 22, -5.5, 3, 1.5, '#cbd5e1'); // sight
-    return { x: 16, y: 4, w: 4, h: 6 };
+    return { x: 16, y: 4, w: 4, h: 6, fill: '#475569' };
   }
   if (gunId === 'shotgun') {
     gunPart(ctx, 5, -3.5, 10, 7, '#78350f', '#b45309'); // wood stock
     gunPart(ctx, 14, -3, 19, 6, '#334155', '#94a3b8');
     gunPart(ctx, 21, -4, 7, 8, '#92400e', '#d97706'); // wood pump
     gunPart(ctx, 31, -4.5, 2, 1.5, '#cbd5e1'); // bead sight
-    return { x: 15, y: 3, w: 3, h: 3 };
+    return { x: 15, y: 3, w: 3, h: 3, fill: '#b91c1c' };
   }
   if (gunId === 'ar') {
     gunPart(ctx, 4, -3, 5, 6, '#334155'); // stock
     gunPart(ctx, 8, -3.5, 19, 7, '#1e293b', '#64748b');
     gunPart(ctx, 27, -2, 8, 4, '#475569', '#94a3b8'); // barrel
-    gunPart(ctx, 17, 3.5, 4, 5, '#f59e0b'); // mag
+    if (!hideMag) gunPart(ctx, 17, 3.5, 4, 5, '#f59e0b'); // mag
     gunPart(ctx, 12, -5.5, 6, 2, '#cbd5e1'); // carry-sight
-    return { x: 17, y: 3.5, w: 4, h: 5 };
+    return { x: 17, y: 3.5, w: 4, h: 5, fill: '#f59e0b' };
   }
   // sniper
   gunPart(ctx, 3, -3, 6, 6, '#1e293b'); // stock
@@ -360,7 +371,7 @@ function drawGunBody(ctx: CanvasRenderingContext2D, gunId: GunId): { x: number; 
   gunPart(ctx, 23, -1.8, 17, 3.6, '#475569', '#94a3b8'); // long barrel
   gunPart(ctx, 12, -6.5, 12, 3, '#38bdf8', '#e0f2fe'); // scope tube
   gunPart(ctx, 14, -4, 2, 1.5, '#64748b'); // mount
-  return { x: 14, y: 3.5, w: 3, h: 4 };
+  return { x: 14, y: 3.5, w: 3, h: 4, fill: '#1e293b' };
 }
 
 function drawHand(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string): void {
@@ -387,16 +398,17 @@ export function drawHeldItemInHands(
   boosterId?: BoosterId,
 ): void {
   if (gunId && kind === gunId) {
+    const dropping = reloadProgress !== null && reloadProgress < 0.5;
     ctx.save();
     ctx.translate(pose.gunOffsetX, 0);
     ctx.rotate(pose.gunTilt);
     ctx.strokeStyle = OUTLINE;
     ctx.lineWidth = 1.5;
-    const mag = drawGunBody(ctx, gunId);
-    if (reloadProgress !== null && reloadProgress < 0.5) {
+    const mag = drawGunBody(ctx, gunId, dropping);
+    if (dropping) {
       ctx.save();
       ctx.globalAlpha = 1 - reloadProgress;
-      ctx.fillStyle = '#f59e0b';
+      ctx.fillStyle = mag.fill;
       ctx.fillRect(mag.x, mag.y + 8 * reloadProgress, mag.w, mag.h);
       ctx.restore();
     }
@@ -410,7 +422,31 @@ export function drawHeldItemInHands(
   }
 
   ctx.save();
+  // Items held between the hands follow the hand midpoint (heal orbit, poses).
+  const mx = (pose.front.x + pose.back.x) / 2;
+  const my = (pose.front.y + pose.back.y) / 2;
+  if (kind === 'med') {
+    ctx.fillStyle = '#f8fafc';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(mx - 2, my - 6, 9, 12);
+    ctx.strokeRect(mx - 2, my - 6, 9, 12);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(mx + 1.5, my - 3.5, 2, 7);
+    ctx.fillRect(mx - 1, my - 1, 7, 2);
+  } else if (kind === 'booster') {
+    ctx.fillStyle = boosterId === 'painkiller' ? '#f97316' : '#0ea5e9';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(mx - 1, my - 5, 8, 10);
+    ctx.strokeRect(mx - 1, my - 5, 8, 10);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(mx + 1.5, my - 2.5, 3, 5);
+  }
+  drawHand(ctx, pose.back.x, pose.back.y, 5.5, playerColor);
+  drawHand(ctx, pose.front.x, pose.front.y, 5.5, playerColor);
   if (kind === 'throwable') {
+    // Drawn after the hands so the grenade sits in the palm, not under it.
     ctx.fillStyle = throwableType === 'smoke' ? '#94a3b8' : '#16a34a';
     ctx.strokeStyle = OUTLINE;
     ctx.lineWidth = 1.8;
@@ -418,25 +454,6 @@ export function drawHeldItemInHands(
     ctx.arc(pose.front.x + 2, pose.front.y, 5.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-  } else if (kind === 'med') {
-    ctx.fillStyle = '#f8fafc';
-    ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = 1.6;
-    ctx.fillRect(15, -6, 9, 12);
-    ctx.strokeRect(15, -6, 9, 12);
-    ctx.fillStyle = '#ef4444';
-    ctx.fillRect(18.5, -3.5, 2, 7);
-    ctx.fillRect(16, -1, 7, 2);
-  } else if (kind === 'booster') {
-    ctx.fillStyle = boosterId === 'painkiller' ? '#f97316' : '#0ea5e9';
-    ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = 1.6;
-    ctx.fillRect(16, -5, 8, 10);
-    ctx.strokeRect(16, -5, 8, 10);
-    ctx.fillStyle = '#facc15';
-    ctx.fillRect(18.5, -2.5, 3, 5);
   }
-  drawHand(ctx, pose.back.x, pose.back.y, 5.5, playerColor);
-  drawHand(ctx, pose.front.x, pose.front.y, 5.5, playerColor);
   ctx.restore();
 }

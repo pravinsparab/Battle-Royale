@@ -1,22 +1,27 @@
 import {
+  BANDAGE_DURATION,
+  BASE_MOVE_SPEED,
   BUSH_REVEAL_RADIUS,
   ENERGY_DRINK_DURATION,
   getVisionRange,
+  MEDKIT_DURATION,
   PAINKILLER_DURATION,
   PARACHUTE_DURATION,
   PLAYER_RADIUS,
   VEST_SPECS,
   WEAPON_SPECS,
+  type GunId,
   type VestLevel,
 } from '../sim/constants';
 import type { BushCircle, SimEvent } from '../sim/types';
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
-import { getHandPose, heldKindForSlot } from './handPoses';
+import { getHandPose, heldKindForSlot, muzzleOffset, type HandPose } from './handPoses';
 import { drawHeldItemInHands, renderLootToken } from './itemIcons';
 import { PALETTE } from './palette';
-import { ParticlePool } from './particlePool';
+import { ParticlePool, SHAPE_RECT } from './particlePool';
+import type { AnimState } from './playerAnimator';
 import { QUALITY_PRESETS } from './quality';
-import { SpriteCache, defaultCanvasFactory } from './spriteCache';
+import { SpriteCache, defaultCanvasFactory, type CanvasFactory } from './spriteCache';
 import { drawFighterBody } from './playerSkins';
 
 export interface VisualRing {
@@ -27,28 +32,81 @@ export interface VisualRing {
   color: string;
   life: number;
   maxLife: number;
+  /** Draw a "+" at the centre (heal-complete pulse). */
+  plus?: boolean;
+}
+
+export interface MuzzleFlash {
+  x: number;
+  y: number;
+  angle: number;
+  size: number;
+  frames: number;
+}
+
+export const MUZZLE_FLASH_SIZE: Record<GunId, number> = { pistol: 8, smg: 7, ar: 9, shotgun: 13, sniper: 14 };
+const MUZZLE_FLASH_FRAMES = 2;
+const MUZZLE_GLOW = '#fde68a';
+/** Sim emits SHOT_FIRED this far ahead of the shooter centre (see sim/combat.ts). */
+const SIM_MUZZLE_DIST = PLAYER_RADIUS + 10;
+const CASING_COLOR = '#d4a017';
+const CASING_PORT = 14;
+const SHOTGUN_PUMP_DELAY = 0.25;
+const WATER_DROPLET = '#bae6fd';
+const HEAL_GREEN = '#22c55e';
+
+function isGunId(id: string): id is GunId {
+  return id in MUZZLE_FLASH_SIZE;
 }
 
 export class EffectsPool {
   readonly particles = new ParticlePool(QUALITY_PRESETS.high.maxParticles);
   rings: VisualRing[] = [];
+  muzzleFlashes: MuzzleFlash[] = [];
+  /** Mirrors QualityPreset.casings; set by GameRenderer before ingesting events. */
+  casingsEnabled = true;
   hitmarkerTimer = 0;
   hitmarkerColor = '#ffffff';
   damageArcTimer = 0;
   damageArcAngle = 0;
+  private pendingCasings: { x: number; y: number; angle: number; delay: number }[] = [];
+  private readonly sprites: SpriteCache;
+
+  constructor(factory: CanvasFactory = defaultCanvasFactory) {
+    this.sprites = new SpriteCache(factory);
+  }
+
+  clear(): void {
+    this.particles.clear();
+    this.rings = [];
+    this.muzzleFlashes = [];
+    this.pendingCasings = [];
+  }
 
   ingestEvents(events: SimEvent[], localPlayerId: string): void {
     for (const ev of events) {
-      if (ev.type === 'SHOT_FIRED' && ev.weaponId !== 'fists') {
-        this.particles.spawn({
-          x: ev.x,
-          y: ev.y,
-          vx: Math.cos(ev.angle) * 60,
-          vy: Math.sin(ev.angle) * 60,
-          size: ev.weaponId === 'shotgun' ? 9 : 6,
-          color: '#fef08a',
-          life: 0.08,
+      if (ev.type === 'SHOT_FIRED' && isGunId(ev.weaponId)) {
+        const cos = Math.cos(ev.angle);
+        const sin = Math.sin(ev.angle);
+        const cx = ev.x - cos * SIM_MUZZLE_DIST;
+        const cy = ev.y - sin * SIM_MUZZLE_DIST;
+        const off = muzzleOffset(ev.weaponId);
+        this.muzzleFlashes.push({
+          x: cx + cos * off,
+          y: cy + sin * off,
+          angle: ev.angle,
+          size: MUZZLE_FLASH_SIZE[ev.weaponId],
+          frames: MUZZLE_FLASH_FRAMES,
         });
+        if (this.casingsEnabled) {
+          const px = cx + cos * CASING_PORT;
+          const py = cy + sin * CASING_PORT;
+          if (ev.weaponId === 'shotgun') {
+            this.pendingCasings.push({ x: px, y: py, angle: ev.angle, delay: SHOTGUN_PUMP_DELAY });
+          } else {
+            this.spawnCasing(px, py, ev.angle);
+          }
+        }
       } else if (ev.type === 'CRATE_BROKEN') {
         for (let i = 0; i < 6; i++) {
           const a = (i / 6) * Math.PI * 2 + Math.random() * 0.5;
@@ -86,16 +144,6 @@ export class EffectsPool {
             life: 0.45,
           });
         }
-      } else if (ev.type === 'DASH') {
-        this.rings.push({
-          x: ev.x,
-          y: ev.y,
-          startR: PLAYER_RADIUS,
-          endR: PLAYER_RADIUS + 14,
-          color: 'rgba(255,255,255,0.65)',
-          life: 0.22,
-          maxLife: 0.22,
-        });
       } else if (ev.type === 'HIT_CONFIRMED' && ev.attackerId === localPlayerId) {
         this.hitmarkerTimer = 0.14;
         this.hitmarkerColor = ev.isKill ? '#ef4444' : ev.armorBroken ? '#38bdf8' : '#ffffff';
@@ -106,11 +154,93 @@ export class EffectsPool {
     }
   }
 
+  /** Brass casing flung sideways (to the shooter's right) from the ejection port. */
+  private spawnCasing(x: number, y: number, aim: number): void {
+    const side = aim + Math.PI / 2;
+    const sp = 120 + (Math.random() * 2 - 1) * 40;
+    this.particles.spawn({
+      x,
+      y,
+      vx: Math.cos(side) * sp,
+      vy: Math.sin(side) * sp,
+      size: 3,
+      color: CASING_COLOR,
+      life: 0.6,
+      shape: SHAPE_RECT,
+      rot: aim,
+      vrot: 15,
+    });
+  }
+
+  spawnFootstep(x: number, y: number, inWater: boolean, dustColor: string): void {
+    const n = inWater ? 3 : 2;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = inWater ? 40 + Math.random() * 40 : 18 + Math.random() * 22;
+      this.particles.spawn({
+        x: x + (Math.random() * 2 - 1) * 4,
+        y: y + (Math.random() * 2 - 1) * 4,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        size: inWater ? 2.5 : 3 + Math.random() * 2,
+        color: inWater ? WATER_DROPLET : dustColor,
+        life: inWater ? 0.3 : 0.45,
+      });
+    }
+  }
+
+  spawnLanding(x: number, y: number, dustColor: string): void {
+    this.rings.push({
+      x,
+      y,
+      startR: PLAYER_RADIUS * 0.6,
+      endR: PLAYER_RADIUS + 22,
+      color: dustColor,
+      life: 0.35,
+      maxLife: 0.35,
+    });
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.random() * 0.4;
+      const sp = 60 + Math.random() * 50;
+      this.particles.spawn({
+        x: x + Math.cos(a) * PLAYER_RADIUS * 0.6,
+        y: y + Math.sin(a) * PLAYER_RADIUS * 0.6,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        size: 4 + Math.random() * 3,
+        color: dustColor,
+        life: 0.5,
+      });
+    }
+  }
+
+  spawnHealPulse(x: number, y: number): void {
+    this.rings.push({
+      x,
+      y,
+      startR: PLAYER_RADIUS,
+      endR: PLAYER_RADIUS + 16,
+      color: HEAL_GREEN,
+      life: 0.45,
+      maxLife: 0.45,
+      plus: true,
+    });
+  }
+
   update(dt: number): void {
     if (this.hitmarkerTimer > 0) this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
     if (this.damageArcTimer > 0) this.damageArcTimer = Math.max(0, this.damageArcTimer - dt);
 
     this.particles.update(dt);
+
+    for (let i = this.pendingCasings.length - 1; i >= 0; i--) {
+      const c = this.pendingCasings[i];
+      c.delay -= dt;
+      if (c.delay <= 0) {
+        this.spawnCasing(c.x, c.y, c.angle);
+        this.pendingCasings.splice(i, 1);
+      }
+    }
 
     for (let i = this.rings.length - 1; i >= 0; i--) {
       const r = this.rings[i];
@@ -119,6 +249,7 @@ export class EffectsPool {
     }
   }
 
+  /** Called once per rendered frame; muzzle flashes count down here. */
   render(ctx: CanvasRenderingContext2D): void {
     for (const r of this.rings) {
       const t = 1 - r.life / r.maxLife;
@@ -130,10 +261,55 @@ export class EffectsPool {
       ctx.beginPath();
       ctx.arc(r.x, r.y, rad, 0, Math.PI * 2);
       ctx.stroke();
+      if (r.plus) {
+        const arm = 5 + 3 * t;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(r.x - arm, r.y - PLAYER_RADIUS - 8);
+        ctx.lineTo(r.x + arm, r.y - PLAYER_RADIUS - 8);
+        ctx.moveTo(r.x, r.y - PLAYER_RADIUS - 8 - arm);
+        ctx.lineTo(r.x, r.y - PLAYER_RADIUS - 8 + arm);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
     this.particles.render(ctx);
+    this.renderMuzzleFlashes(ctx);
+  }
+
+  private renderMuzzleFlashes(ctx: CanvasRenderingContext2D): void {
+    for (let i = this.muzzleFlashes.length - 1; i >= 0; i--) {
+      const f = this.muzzleFlashes[i];
+      const glowR = f.size * 2;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(this.sprites.getGlow(MUZZLE_GLOW, glowR), f.x - glowR, f.y - glowR, glowR * 2, glowR * 2);
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.rotate(f.angle);
+      const points = f.size === MUZZLE_FLASH_SIZE.shotgun ? 5 : 4; // shotgun size is unique
+      ctx.fillStyle = '#fff7d6';
+      ctx.beginPath();
+      for (let k = 0; k < points * 2; k++) {
+        const a = (k / (points * 2)) * Math.PI * 2;
+        // Forward spike (k = 0) stretched along the barrel.
+        const outer = k === 0 ? f.size * 1.4 : f.size;
+        const rad = k % 2 === 0 ? outer : f.size * 0.35;
+        const px = Math.cos(a) * rad;
+        const py = Math.sin(a) * rad;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      f.frames -= 1;
+      if (f.frames <= 0) this.muzzleFlashes.splice(i, 1);
+    }
   }
 }
 
@@ -257,7 +433,9 @@ export function renderPlayersAndCombat(
   snap: WorldSnapshot,
   viewer: SnapshotPlayer | undefined,
   bushes: BushCircle[],
-  visionRadiusOverride?: number,
+  visionRadiusOverride: number | undefined,
+  anims: (id: string) => AnimState | undefined,
+  timeSec: number,
 ): void {
   const visionRadius =
     visionRadiusOverride ??
@@ -314,7 +492,10 @@ export function renderPlayersAndCombat(
   for (const p of snap.players) {
     if (!p.alive || p.inPlane || p.isParachuting) continue;
     if (isHiddenFromViewer(p, viewer, bushes, visionRadius)) continue;
-    renderPlayerAvatar(ctx, p, viewer?.id === p.id, snap.elapsed);
+    const anim = anims(p.id);
+    if (anim) renderDashGhosts(ctx, anim, p.color);
+    renderPlayerAvatar(ctx, p, anim, viewer?.id === p.id, timeSec, null);
+    if (anim && anim.canopyFoldT > 0) renderCanopyFold(ctx, p, anim.canopyFoldT);
   }
 
   for (const p of snap.players) {
@@ -399,9 +580,70 @@ function isHiddenFromViewer(
   return false;
 }
 
-function renderPlayerAvatar(ctx: CanvasRenderingContext2D, p: SnapshotPlayer, isLocal: boolean, timeSec: number): void {
+const LAND_SQUASH_TIME = 0.3;
+const CANOPY_FOLD_TIME = 0.3;
+const DASH_GHOST_LIFE = 0.2;
+const LEAN_MAX = 0.07;
+const HEAL_ORBIT_R = 4;
+const HEAL_ORBIT_HZ = 6;
+
+/** Fading single-colour silhouettes left behind by a dash. */
+function renderDashGhosts(ctx: CanvasRenderingContext2D, anim: AnimState, color: string): void {
+  if (anim.dashTrail.length === 0) return;
   ctx.save();
-  ctx.translate(p.x, p.y);
+  ctx.fillStyle = color;
+  for (const pt of anim.dashTrail) {
+    const a = 0.35 * (1 - pt.age / DASH_GHOST_LIFE);
+    if (a <= 0) continue;
+    ctx.globalAlpha = a;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, PLAYER_RADIUS, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function healDuration(slot: number): number {
+  if (slot === 5) return MEDKIT_DURATION;
+  if (slot === 6) return ENERGY_DRINK_DURATION;
+  if (slot === 7) return PAINKILLER_DURATION;
+  return BANDAGE_DURATION;
+}
+
+function activeGunId(p: SnapshotPlayer): GunId | null {
+  const slot = p.inventory.activeSlot;
+  return slot === 0 || slot === 1 ? p.inventory.guns[slot]?.id ?? null : null;
+}
+
+/** 0..1 reload progress for the active gun, or null when not reloading. */
+function reloadProgressOf(p: SnapshotPlayer): number | null {
+  const gun = activeGunId(p);
+  if (!gun || p.reloadTimer <= 0) return null;
+  const t = WEAPON_SPECS[gun].reloadTime;
+  return t > 0 ? Math.min(1, Math.max(0, 1 - p.reloadTimer / t)) : null;
+}
+
+/** Bandage/medkit wrap: the front hand orbits r = 4 at 6 Hz while healing. */
+function applyHealOrbit(pose: HandPose, timeSec: number): void {
+  const a = timeSec * HEAL_ORBIT_HZ * Math.PI * 2;
+  pose.front = { x: pose.front.x + Math.cos(a) * HEAL_ORBIT_R, y: pose.front.y + Math.sin(a) * HEAL_ORBIT_R };
+}
+
+function renderPlayerAvatar(
+  ctx: CanvasRenderingContext2D,
+  p: SnapshotPlayer,
+  anim: AnimState | undefined,
+  isLocal: boolean,
+  timeSec: number,
+  leaderId: string | null,
+): void {
+  void leaderId; // Leader crown arrives with Task 10.
+  const aim = anim ? anim.smoothAim : p.aimAngle;
+  const speed01 = anim ? Math.min(1, Math.max(0, anim.speed / BASE_MOVE_SPEED)) : 0;
+  const walkPhase = anim?.walkPhase ?? 0;
+
+  ctx.save();
+  ctx.translate(p.x + (anim?.knockX ?? 0), p.y + (anim?.knockY ?? 0));
 
   // Expanding swim ripple rings when in water
   if (p.inWater) {
@@ -443,16 +685,55 @@ function renderPlayerAvatar(ctx: CanvasRenderingContext2D, p: SnapshotPlayer, is
 
   // Body & rotated weapon/hands + fighter helmet/armor skin
   ctx.save();
-  ctx.rotate(p.aimAngle);
+  if (anim) {
+    // Squash along the move axis at speed (0.94 at full speed).
+    const moveSquash = 1 - 0.06 * speed01;
+    if (moveSquash < 1) {
+      ctx.rotate(anim.moveAngle);
+      ctx.scale(moveSquash, 1);
+      ctx.rotate(-anim.moveAngle);
+    }
+    // Landing squash 0.85 -> 1 over landT; idle breathing.
+    let uniform = anim.landT > 0 ? 0.85 + 0.15 * (1 - anim.landT / LAND_SQUASH_TIME) : 1;
+    if (speed01 < 0.1) uniform *= 1 + 0.015 * Math.sin(2 * Math.PI * 0.6 * timeSec);
+    if (uniform !== 1) ctx.scale(uniform, uniform);
+  }
+  // Lean toward the strafe (lateral) component of motion.
+  const strafe = anim ? Math.sin(anim.moveAngle - aim) * anim.lean : 0;
+  ctx.rotate(aim + LEAN_MAX * strafe);
 
   const slot = p.inventory.activeSlot;
-  const activeGun = slot === 0 || slot === 1 ? p.inventory.guns[slot]?.id ?? null : null;
+  const activeGun = activeGunId(p);
   if (!p.inWater) {
     const kind = heldKindForSlot(slot, activeGun);
-    const pose = getHandPose(kind, { recoil: 0, reloadProgress: null, throwT: 0, healProgress: null, walkPhase: 0, speed01: 0 });
-    drawHeldItemInHands(ctx, kind, activeGun, p.inventory.throwableType, p.color, pose, null, slot === 7 ? 'painkiller' : 'energy');
+    const reloadProgress = reloadProgressOf(p);
+    const healing = p.healTimer > 0 && (kind === 'med' || kind === 'booster');
+    const pose = getHandPose(kind, {
+      recoil: anim?.recoil ?? 0,
+      reloadProgress,
+      throwT: anim?.throwT ?? 0,
+      healProgress: healing ? Math.min(1, Math.max(0, 1 - p.healTimer / healDuration(slot))) : null,
+      walkPhase,
+      speed01,
+    });
+    if (healing && kind === 'med') applyHealOrbit(pose, timeSec);
+    drawHeldItemInHands(
+      ctx,
+      kind,
+      activeGun,
+      p.inventory.throwableType,
+      p.color,
+      pose,
+      reloadProgress,
+      slot === 7 ? 'painkiller' : 'energy',
+    );
   }
-  drawFighterBody(ctx, p.skin ?? 'ranger', p.color, (p.armorLevel ?? 0) as VestLevel, isLocal);
+  drawFighterBody(ctx, p.skin ?? 'ranger', p.color, (p.armorLevel ?? 0) as VestLevel, isLocal, {
+    timeSec,
+    walkPhase,
+    speed01,
+    hitFlash: anim?.hitFlash ?? 0,
+  });
 
   ctx.restore();
 
@@ -466,14 +747,10 @@ function renderPlayerAvatar(ctx: CanvasRenderingContext2D, p: SnapshotPlayer, is
     const isReload = p.reloadTimer > 0;
     const slotId = p.inventory.activeSlot;
     const maxT = isReload
-      ? (slotId === 0 || slotId === 1 ? WEAPON_SPECS[p.inventory.guns[slotId]?.id ?? 'pistol'].reloadTime : 1.5)
-      : slotId === 5
-        ? 3.5
-        : slotId === 6
-          ? ENERGY_DRINK_DURATION
-          : slotId === 7
-            ? PAINKILLER_DURATION
-            : 1.8;
+      ? slotId === 0 || slotId === 1
+        ? WEAPON_SPECS[p.inventory.guns[slotId]?.id ?? 'pistol'].reloadTime
+        : 1.5
+      : healDuration(slotId);
     const progress = 1 - (isReload ? p.reloadTimer : p.healTimer) / maxT;
     ctx.strokeStyle = isReload ? '#facc15' : slotId >= 6 ? '#f59e0b' : '#22c55e';
     ctx.lineWidth = 3.5;
@@ -482,6 +759,39 @@ function renderPlayerAvatar(ctx: CanvasRenderingContext2D, p: SnapshotPlayer, is
     ctx.stroke();
   }
 
+  ctx.restore();
+}
+
+/** Segmented 6-panel tactical parachute canopy centred on the origin. */
+function drawCanopy(ctx: CanvasRenderingContext2D, color: string, alpha: number): void {
+  const canopyR = PLAYER_RADIUS + 11;
+  for (let i = 0; i < 6; i++) {
+    const a0 = (i / 6) * Math.PI * 2;
+    const a1 = ((i + 1) / 6) * Math.PI * 2;
+    ctx.fillStyle = i % 2 === 0 ? color : '#e2e8f0';
+    ctx.globalAlpha = 0.72 * alpha;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, canopyR, a0, a1);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = '#0b0e14';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, canopyR, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+/** After touchdown the canopy keeps drawing, shrinking and fading over canopyFoldT. */
+function renderCanopyFold(ctx: CanvasRenderingContext2D, p: SnapshotPlayer, canopyFoldT: number): void {
+  const k = Math.min(1, canopyFoldT / CANOPY_FOLD_TIME);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.scale(k, k);
+  drawCanopy(ctx, p.color, k);
   ctx.restore();
 }
 
@@ -503,25 +813,7 @@ function renderParachutingPlayer(ctx: CanvasRenderingContext2D, p: SnapshotPlaye
   drawFighterBody(ctx, p.skin ?? 'ranger', p.color, 0, false);
   ctx.restore();
 
-  // Segmented 6-panel tactical parachute canopy
-  const canopyR = PLAYER_RADIUS + 11;
-  for (let i = 0; i < 6; i++) {
-    const a0 = (i / 6) * Math.PI * 2;
-    const a1 = ((i + 1) / 6) * Math.PI * 2;
-    ctx.fillStyle = i % 2 === 0 ? p.color : '#e2e8f0';
-    ctx.globalAlpha = 0.72;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.arc(0, 0, canopyR, a0, a1);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = '#0b0e14';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(0, 0, canopyR, 0, Math.PI * 2);
-  ctx.stroke();
+  drawCanopy(ctx, p.color, 1);
   ctx.restore();
 }
 

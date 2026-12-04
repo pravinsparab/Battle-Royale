@@ -6,6 +6,7 @@ import { CHUNK_SIZE, WorldChunkCache } from './chunkCache';
 import { drawDebugOverlay } from './debugOverlay';
 import { EffectsPool, renderPlayersAndCombat, renderPropsAndLoot, renderScreenOverlays } from './entityRenderer';
 import { MinimapRenderer } from './minimapRenderer';
+import { BIOME_PALETTES } from './palette';
 import { PlayerAnimator } from './playerAnimator';
 import { FrameStats, RenderPipeline, type RenderFrame, type RenderLayer } from './pipeline';
 import { QUALITY_PRESETS, QualityGovernor, type GraphicsQuality } from './quality';
@@ -54,8 +55,8 @@ const noop = (): void => {};
 /** Owns all per-match render state (camera, effects, caches) and draws a frame through the layer pipeline. */
 export class GameRenderer {
   readonly camera = new Camera();
-  readonly effects = new EffectsPool();
-  readonly animator = new PlayerAnimator();
+  readonly effects: EffectsPool;
+  readonly animator: PlayerAnimator;
 
   private readonly ctx: CanvasRenderingContext2D;
   private readonly minimap = new MinimapRenderer();
@@ -72,6 +73,12 @@ export class GameRenderer {
 
   constructor(ctx: CanvasRenderingContext2D, settings: RenderSettings, factory: CanvasFactory = defaultCanvasFactory) {
     this.ctx = ctx;
+    this.effects = new EffectsPool(factory);
+    this.animator = new PlayerAnimator({
+      onFootstep: (x, y, inWater) => this.effects.spawnFootstep(x, y, inWater, this.dustColor()),
+      onLand: (x, y) => this.effects.spawnLanding(x, y, this.dustColor()),
+      onHealComplete: (x, y) => this.effects.spawnHealPulse(x, y),
+    });
     this.currentSettings = { ...settings };
     this.governor = new QualityGovernor(settings.quality, settings.autoQuality);
     this.effects.particles.setCapacity(QUALITY_PRESETS[settings.quality].maxParticles);
@@ -119,13 +126,13 @@ export class GameRenderer {
     this.map = map;
     this.key = `${map.seed}_${map.mapId}`;
     this.camera.snapTo(map.flightPath.planeX, map.flightPath.planeY);
-    this.effects.particles.clear();
-    this.effects.rings = [];
+    this.effects.clear();
     this.animator.reset();
     this.smoothVisionRadius = DEFAULT_VISION;
   }
 
   ingestEvents(events: SimEvent[], localId: string): void {
+    this.effects.casingsEnabled = QUALITY_PRESETS[this.governor.quality].casings;
     this.effects.ingestEvents(events, localId);
     this.animator.ingestEvents(events, this.renderTime);
     const camera = this.camera;
@@ -215,6 +222,10 @@ export class GameRenderer {
     return { local, spectateTarget, focus };
   }
 
+  private dustColor(): string {
+    return this.map ? BIOME_PALETTES[this.map.mapId].dust : BIOME_PALETTES.river.dust;
+  }
+
   private drawWorldStatic(f: RenderFrame): void {
     if (f.quality.chunkCache) {
       const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
@@ -247,7 +258,17 @@ export class GameRenderer {
       world('decals', noop),
       world('loot-props', (f) => renderPropsAndLoot(f.ctx, f.snap, f.left, f.top, f.right, f.bottom)),
       world('walls-rocks', (f) => renderWallsAndRocks(f.ctx, f.map, f.left, f.top, f.right, f.bottom)),
-      world('players-combat', (f) => renderPlayersAndCombat(f.ctx, f.snap, f.focus, f.map.bushes, f.visionRadius)),
+      world('players-combat', (f) =>
+        renderPlayersAndCombat(
+          f.ctx,
+          f.snap,
+          f.focus,
+          f.map.bushes,
+          f.visionRadius,
+          (id) => this.animator.get(id),
+          f.renderTime,
+        ),
+      ),
       world('effects', (f) => this.effects.render(f.ctx)),
       world('bushes', (f) =>
         renderStealthBushes(f.ctx, f.map, f.focus, f.snap.players, f.left, f.top, f.right, f.bottom),

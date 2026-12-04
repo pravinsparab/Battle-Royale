@@ -45,6 +45,8 @@ export interface BiomePalette {
   bridgeDeck: string;
   bridgePlank: string;
   poiLabel: string;
+  /** Footstep / landing dust particles. */
+  dust: string;
 }
 
 export const BIOME_PALETTES: Record<MapId, BiomePalette> = {
@@ -64,6 +66,7 @@ export const BIOME_PALETTES: Record<MapId, BiomePalette> = {
     bridgeDeck: '#926034',
     bridgePlank: '#714722',
     poiLabel: 'rgba(226, 232, 240, 0.22)',
+    dust: '#6b7f5e',
   },
   desert: {
     floorBg: '#b89458',
@@ -81,6 +84,7 @@ export const BIOME_PALETTES: Record<MapId, BiomePalette> = {
     bridgeDeck: '#78502b',
     bridgePlank: '#5c3b1d',
     poiLabel: 'rgba(30, 20, 10, 0.24)',
+    dust: '#d9bf8c',
   },
   plantation: {
     floorBg: '#274432',
@@ -98,6 +102,7 @@ export const BIOME_PALETTES: Record<MapId, BiomePalette> = {
     bridgeDeck: '#855830',
     bridgePlank: '#634020',
     poiLabel: 'rgba(226, 242, 232, 0.2)',
+    dust: '#4f6b45',
   },
   islands: {
     floorBg: '#3d5a45',
@@ -115,5 +120,6 @@ export const BIOME_PALETTES: Record<MapId, BiomePalette> = {
     bridgeDeck: '#9a6838',
     bridgePlank: '#754c24',
     poiLabel: 'rgba(226, 232, 240, 0.24)',
+    dust: '#cdb88a',
   },
 };

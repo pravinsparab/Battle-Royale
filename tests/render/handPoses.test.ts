@@ -28,6 +28,11 @@ describe('handPoses', () => {
     expect(getHandPose('throwable', { ...base, throwT: 0.3 }).front.x).toBeLessThan(idle);
     expect(getHandPose('throwable', { ...base, throwT: 0.1 }).front.x).toBeGreaterThan(idle);
   });
+  it('shotgun pump hand moves with the gun under recoil', () => {
+    const idle = getHandPose('shotgun', base);
+    const kicked = getHandPose('shotgun', { ...base, recoil: 7 });
+    expect(idle.back.x - kicked.back.x).toBeCloseTo(-kicked.gunOffsetX, 5);
+  });
   it('muzzle offsets order by length', () => {
     expect(muzzleOffset('sniper')).toBeGreaterThan(muzzleOffset('ar'));
     expect(muzzleOffset('ar')).toBeGreaterThan(muzzleOffset('pistol'));

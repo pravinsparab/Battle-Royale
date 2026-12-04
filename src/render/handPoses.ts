@@ -65,7 +65,7 @@ export function getHandPose(kind: HeldKind, input: PoseInput): HandPose {
   const oneHanded = kind === 'pistol';
   const front = oneHanded ? { x: 22 - recoil, y: 0 } : { x: 23 - recoil, y: -4.5 };
   let back = oneHanded ? { x: 10, y: 9 } : { x: 14 - recoil, y: 7 };
-  if (kind === 'shotgun') back = { x: 24 - recoil * 1.6, y: 6 };
+  if (kind === 'shotgun') back = { x: 24 - recoil, y: 6 }; // pump hand rides the gun
   let gunTilt = 0;
   if (reloadProgress !== null) {
     const s = Math.sin(Math.PI * Math.min(1, Math.max(0, reloadProgress)));

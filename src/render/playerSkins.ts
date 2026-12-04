@@ -1,8 +1,20 @@
 import { PLAYER_RADIUS, VEST_SPECS, type FighterSkinId, type VestLevel } from '../sim/constants';
 
+export interface BodyAnim {
+  timeSec: number;
+  walkPhase: number;
+  speed01: number;
+  hitFlash: number;
+}
+
+const STILL: BodyAnim = { timeSec: 0, walkPhase: 0, speed01: 0, hitFlash: 0 };
+const SHOULDER_SWING = 1.5;
+const BACKPACK_SWAY = 1;
+const HIT_FLASH_MAX = 0.08;
+
 /**
  * Renders top-down tactical fighter gear, vest armor shoulders, backpack, and helmet visor
- * in local rotated coordinates (facing +X).
+ * in local rotated coordinates (facing +X). `anim` drives the stride counter-swing and hit flash.
  */
 export function drawFighterBody(
   ctx: CanvasRenderingContext2D,
@@ -10,16 +22,21 @@ export function drawFighterBody(
   color: string,
   armorLevel: VestLevel,
   isLocal: boolean,
+  anim: BodyAnim = STILL,
 ): void {
   const outline = isLocal ? '#ffffff' : '#0b0e14';
   const r = PLAYER_RADIUS;
+  const stride = Math.sin(anim.walkPhase) * anim.speed01;
+  // Shoulders counter-swing along the facing axis; backpack sways side to side.
+  const swing = stride * SHOULDER_SWING;
+  const sway = stride * BACKPACK_SWAY;
 
   // 1. Tactical backpack at rear (-X)
   ctx.fillStyle = '#1e293b';
   ctx.strokeStyle = '#0b0e14';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(-r - 4, -9, 9, 18, 3);
+  ctx.roundRect(-r - 4, -9 + sway, 9, 18, 3);
   ctx.fill();
   ctx.stroke();
 
@@ -31,17 +48,17 @@ export function drawFighterBody(
 
   if (skin === 'juggernaut') {
     ctx.beginPath();
-    ctx.roundRect(-9, -r - 3, 18, 7, 3);
-    ctx.roundRect(-9, r - 4, 18, 7, 3);
+    ctx.roundRect(-9 + swing, -r - 3, 18, 7, 3);
+    ctx.roundRect(-9 - swing, r - 4, 18, 7, 3);
     ctx.fill();
     ctx.stroke();
   } else {
     ctx.beginPath();
-    ctx.ellipse(0, -r + 2, 9, 4.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(swing, -r + 2, 9, 4.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.beginPath();
-    ctx.ellipse(0, r - 2, 9, 4.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(-swing, r - 2, 9, 4.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
@@ -72,6 +89,13 @@ export function drawFighterBody(
     ctx.arc(0, 0, r, 0, Math.PI * 2);
   }
   ctx.fill();
+  if (anim.hitFlash > 0) {
+    ctx.save();
+    ctx.globalAlpha = 0.75 * Math.min(1, anim.hitFlash / HIT_FLASH_MAX);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.restore();
+  }
   ctx.stroke();
 
   // 4. Helmet crest / visor / tactical markings (facing +X)

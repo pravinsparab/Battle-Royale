@@ -20,6 +20,8 @@ const DASH_TRAIL_MAX = 4;
 const DASH_TRAIL_SPACING = 0.03;
 const DASH_TRAIL_LIFE = 0.2;
 const LEAN_SPEED = 260;
+/** Per-frame position jump treated as a teleport (respawn, snapshot correction): re-seed, no stride. */
+export const TELEPORT_DIST = 120;
 
 function normalizeAngle(a: number): number {
   let r = a % TWO_PI;
@@ -166,7 +168,9 @@ export class PlayerAnimator {
   private step(s: AnimState, p: SnapshotPlayer, dt: number, now: number): void {
     const dx = p.x - s.x;
     const dy = p.y - s.y;
-    const dist = Math.hypot(dx, dy);
+    const rawDist = Math.hypot(dx, dy);
+    const teleported = rawDist > TELEPORT_DIST;
+    const dist = teleported ? 0 : rawDist;
     s.x = p.x;
     s.y = p.y;
     s.color = p.color;
