@@ -51,14 +51,17 @@ describe('ParticlePool', () => {
   it('overflow overwrites oldest even after swap-removes', () => {
     const p = new ParticlePool(3);
     p.spawn({ ...base, x: 1, life: 1 }); // A
-    p.spawn({ ...base, x: 2, life: 0.05 }); // B
-    p.spawn({ ...base, x: 3, life: 1 }); // C
-    p.update(0.1); // B expires, C swapped into its slot
-    p.spawn({ ...base, x: 4, life: 1 }); // D
-    p.spawn({ ...base, x: 5, life: 1 }); // E overflows
+    p.spawn({ ...base, x: 2, life: 0.15 }); // B
+    p.spawn({ ...base, x: 3, life: 0.05 }); // C
+    p.spawn({ ...base, x: 4, life: 1 }); // D overflows, evicts A
+    p.update(0.1); // C expires
+    p.spawn({ ...base, x: 5, life: 1 }); // Y
+    p.update(0.1); // B expires, Y swap-moves
+    p.spawn({ ...base, x: 6, life: 1 }); // Z
+    p.spawn({ ...base, x: 7, life: 1 }); // W overflows, must evict D (oldest)
     expect(p.count).toBe(3);
     const xs = collect(p).map((e) => Math.round(e.x)).sort((a, b) => a - b);
-    expect(xs).toEqual([3, 4, 5]);
+    expect(xs).toEqual([5, 6, 7]);
   });
 
   it('alpha = life/maxLife', () => {
