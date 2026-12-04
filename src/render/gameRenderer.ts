@@ -1,6 +1,7 @@
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
 import { getVisionRange } from '../sim/constants';
-import type { MapData, SimEvent } from '../sim/types';
+import type { MapData, SimEvent, StormState } from '../sim/types';
+import { outsideStormAmount, stormEdgePoints, stormSegmentsFor } from './stormFx';
 import { Camera } from './camera';
 import { generateGroundDetail, type GroundDetail } from './groundDecals';
 import { CHUNK_SIZE, WorldChunkCache } from './chunkCache';
@@ -84,6 +85,29 @@ function drawLowHpVignette(ctx: CanvasRenderingContext2D, w: number, h: number, 
   g.addColorStop(1, 'rgba(220,38,38,1)');
   ctx.globalAlpha = a;
   ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+}
+
+/**
+ * Outside-zone grading: purple overlay, then desaturation (skipped on Low via quality.postFx).
+ * Uses the local player when alive, otherwise the focus (spectate) player.
+ */
+function drawOutsideStormGrade(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  storm: StormState,
+  who: SnapshotPlayer | undefined,
+  saturate: boolean,
+): void {
+  if (!who || !who.alive || storm.activeR <= 0) return;
+  const amount = outsideStormAmount(who, storm);
+  if (amount <= 0) return;
+  ctx.fillStyle = `rgba(88, 28, 135, ${0.18 * amount})`;
+  ctx.fillRect(0, 0, w, h);
+  if (!saturate) return;
+  ctx.globalCompositeOperation = 'saturation';
+  ctx.fillStyle = `rgba(128, 128, 128, ${0.5 * amount})`;
   ctx.fillRect(0, 0, w, h);
 }
 
@@ -189,6 +213,33 @@ export class GameRenderer {
         color: '#e0f2fe',
         life: 0.6,
       });
+    }
+  }
+
+  /** Red-purple motes drifting just outside the wavy storm edge, only inside the view rect (<= 6/frame). */
+  private emitStormParticles(f: RenderFrame): void {
+    const { activeX, activeY, activeR } = f.snap.storm;
+    if (!(activeR > 0)) return;
+    const pts = stormEdgePoints(activeX, activeY, activeR, f.renderTime, stormSegmentsFor(activeR));
+    if (pts.length === 0) return;
+    let spawned = 0;
+    for (let tries = 0; tries < 12 && spawned < 6; tries++) {
+      const i = Math.floor(Math.random() * pts.length);
+      const a = (i / pts.length) * Math.PI * 2;
+      const off = 4 + Math.random() * 14;
+      const x = pts[i].x + Math.cos(a) * off;
+      const y = pts[i].y + Math.sin(a) * off;
+      if (x < f.left || x > f.right || y < f.top || y > f.bottom) continue;
+      this.effects.particles.spawn({
+        x,
+        y,
+        vx: Math.cos(a) * 10 + (Math.random() * 2 - 1) * 14,
+        vy: Math.sin(a) * 10 + (Math.random() * 2 - 1) * 14 - 8,
+        size: 2 + Math.random() * 2,
+        color: Math.random() < 0.5 ? '#c026d3' : '#ef4444',
+        life: 0.9 + Math.random() * 0.6,
+      });
+      spawned++;
     }
   }
 
@@ -437,9 +488,15 @@ export class GameRenderer {
         ),
       ),
       world('vision', (f) => renderVisionOverlay(f.ctx, f.focus, f.visionRadius)),
-      world('storm', (f) => renderStormOverlay(f.ctx, f.snap)),
+      world('storm', (f) => {
+        renderStormOverlay(f.ctx, f.snap, f.renderTime);
+        if (f.quality.ambient) this.emitStormParticles(f);
+      }),
       world('ambient', noop),
-      screen('post-fx', (f) => drawLowHpVignette(f.ctx, f.viewW, f.viewH, f.local, f.renderTime)),
+      screen('post-fx', (f) => {
+        drawLowHpVignette(f.ctx, f.viewW, f.viewH, f.local, f.renderTime);
+        drawOutsideStormGrade(f.ctx, f.viewW, f.viewH, f.snap.storm, f.local?.alive ? f.local : f.focus, f.quality.postFx);
+      }),
       screen('screen-overlays', (f) =>
         renderScreenOverlays(f.ctx, f.viewW, f.viewH, f.mouseX, f.mouseY, this.effects, f.local),
       ),

@@ -3,6 +3,7 @@ import type { MapData } from '../sim/types';
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
 import { BIOME_PALETTES, PALETTE } from './palette';
 import { rockPolygon, type Canopy, type GroundDecal, type GroundDetail } from './groundDecals';
+import { stormEdgePoints, stormSegmentsFor } from './stormFx';
 import type { AnimState } from './playerAnimator';
 import type { BushCircle } from '../sim/types';
 
@@ -686,23 +687,39 @@ export function renderVisionOverlay(
 export function renderStormOverlay(
   ctx: CanvasRenderingContext2D,
   snap: WorldSnapshot,
+  timeSec = 0,
 ): void {
   const { activeX, activeY, activeR } = snap.storm;
   ctx.save();
-  ctx.fillStyle = PALETTE.stormTint;
+  const pts = activeR > 0 ? stormEdgePoints(activeX, activeY, activeR, timeSec, stormSegmentsFor(activeR)) : [];
+  const tracePoly = (): void => {
+    ctx.beginPath();
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.closePath();
+  };
   ctx.beginPath();
   ctx.rect(-2000, -2000, WORLD_SIZE + 4000, WORLD_SIZE + 4000);
-  if (activeR > 0) {
-    ctx.arc(activeX, activeY, activeR, 0, Math.PI * 2, true);
+  if (pts.length > 0) {
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.closePath();
   }
+  ctx.fillStyle = PALETTE.stormTint;
+  ctx.fill('evenodd');
+  ctx.fillStyle = 'rgba(124, 58, 237, 0.20)';
   ctx.fill('evenodd');
 
-  if (activeR > 0) {
+  if (pts.length > 0) {
+    const pulse = snap.storm.subState === 'SHRINK' ? 0.7 + 0.3 * Math.sin(6 * timeSec) : 1;
     ctx.strokeStyle = PALETTE.stormEdge;
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.arc(activeX, activeY, activeR, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.lineJoin = 'round';
+    // Inner glow (wide/soft to crisp) then the edge line.
+    const strokes: [number, number][] = [[14, 0.12], [8, 0.25], [3, 1]];
+    for (const [w, a] of strokes) {
+      ctx.globalAlpha = a * pulse;
+      ctx.lineWidth = w;
+      tracePoly();
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
