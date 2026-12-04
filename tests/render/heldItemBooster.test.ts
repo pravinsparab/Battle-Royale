@@ -4,11 +4,11 @@ import { getHandPose } from '../../src/render/handPoses';
 
 function fills(id: 'energy' | 'painkiller'): string[] {
   const seen: string[] = [];
-  const ctx: Record<string | symbol, unknown> = new Proxy({}, {
-    get: (t, k) => (k in t ? (t as never)[k] : () => undefined),
+  const ctx = new Proxy({} as Record<string | symbol, unknown>, {
+    get: (t, k) => (k in t ? t[k] : () => undefined),
     set: (t, k, v) => {
       if (k === 'fillStyle') seen.push(String(v));
-      (t as never)[k] = v;
+      t[k] = v;
       return true;
     },
   });
