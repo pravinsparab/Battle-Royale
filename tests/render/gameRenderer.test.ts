@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GameRenderer, lowHpVignetteAlpha } from '../../src/render/gameRenderer';
 import type { CanvasFactory } from '../../src/render/spriteCache';
 import type { MapData } from '../../src/sim/types';
@@ -114,5 +114,40 @@ describe('lowHpVignetteAlpha', () => {
     r.setSettings({ quality: 'high', autoQuality: false, showDamageNumbers: false });
     r.ingestEvents([hit()], 'me');
     expect(r.floatingText.count).toBe(0);
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('hit-stop freezes effects for 0.04 s of real time, then resumes', () => {
+    vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => stubCtx() }) });
+    const r = makeRenderer();
+    const base = makeMap(1, 'river') as unknown as Record<string, unknown>;
+    // Any other map field (waterZones, walls, bushes, ...) reads as an empty list.
+    r.resetForMatch(new Proxy(base, { get: (t, k) => (k in t ? t[k as string] : []) }) as unknown as MapData);
+    const me = { id: 'me', x: 0, y: 0, aimAngle: 0, hp: 100, armor: 0, healTimer: 0, alive: true, isParachuting: false, inPlane: false, inventory: { throwableCount: 0 } };
+    const snapBase: Record<string, unknown> = { players: [me], projectiles: [], smokes: [], elapsed: 0, phase: 'PLAYING' };
+    const snap = new Proxy(snapBase, { get: (t, k) => (k in t ? t[k as string] : []) }) as never;
+    const input = { localId: 'me', spectateIndex: 0, aimAngle: 0, mouseX: 0, mouseY: 0, scoped: false, dt: 0.016, frameMs: 16 };
+    r.effects.particles.spawn({ x: 0, y: 0, vx: 100, vy: 0, size: 4, color: '#fff', life: 1 });
+    r.ingestEvents([hit({ isKill: true, hpDamage: 5 })], 'me');
+    const xOf = (): number => {
+      let x = NaN;
+      r.effects.particles.forEach((px) => {
+        if (Number.isNaN(x)) x = px;
+      });
+      return x;
+    };
+    const x0 = xOf();
+    r.renderMatch(snap, input);
+    expect(xOf()).toBe(x0);
+    expect(r.hitStopRemaining).toBeCloseTo(0.024, 6);
+    r.renderMatch(snap, input);
+    expect(xOf()).toBe(x0);
+    expect(r.hitStopRemaining).toBeCloseTo(0.008, 6);
+    r.renderMatch(snap, input); // still frozen this frame; remainder clamps to 0
+    expect(r.hitStopRemaining).toBe(0);
+    expect(xOf()).toBe(x0);
+    r.renderMatch(snap, input);
+    expect(xOf()).toBeGreaterThan(x0);
   });
 });

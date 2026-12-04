@@ -1209,7 +1209,7 @@ function hashString(str: string): number {
 const SMOKE_PUFFS = 12;
 const SMOKE_DRIFT = 6;
 
-function renderSmokeCloud(
+export function renderSmokeCloud(
   ctx: CanvasRenderingContext2D,
   s: { id: string; x: number; y: number; r: number; timer: number },
   timeSec: number,
@@ -1220,17 +1220,24 @@ function renderSmokeCloud(
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  const puffR = s.r * 0.42;
   ctx.save();
+  // Flat base disc guarantees full occlusion over the whole radius.
+  ctx.globalAlpha = 0.85 * fade;
   ctx.fillStyle = '#cbd5e1';
+  ctx.beginPath();
+  ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+  ctx.fill();
   for (let i = 0; i < SMOKE_PUFFS; i++) {
     // Keep puff + drift inside s.r so the covered area is unchanged.
+    const puffR = s.r * (0.35 + rnd() * 0.15);
     const maxOff = Math.max(0, s.r - puffR - SMOKE_DRIFT);
     const ang = rnd() * Math.PI * 2;
     const dist = i === 0 ? 0 : Math.sqrt(rnd()) * maxOff;
     const alpha = 0.55 + rnd() * 0.25;
-    const x = s.x + Math.cos(ang) * dist + Math.sin(timeSec + i) * SMOKE_DRIFT;
-    const y = s.y + Math.sin(ang) * dist + Math.cos(timeSec * 0.9 + i * 1.7) * SMOKE_DRIFT;
+    // Drift on a single axis-bounded sin so |drift| <= SMOKE_DRIFT overall.
+    const dph = timeSec + i;
+    const x = s.x + Math.cos(ang) * dist + (Math.sin(dph) * SMOKE_DRIFT) / Math.SQRT2;
+    const y = s.y + Math.sin(ang) * dist + (Math.cos(dph * 0.9 + i) * SMOKE_DRIFT) / Math.SQRT2;
     ctx.globalAlpha = alpha * fade;
     ctx.beginPath();
     ctx.arc(x, y, puffR, 0, Math.PI * 2);
