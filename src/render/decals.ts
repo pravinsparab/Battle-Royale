@@ -46,7 +46,15 @@ export class TransientDecals {
       ctx.save();
       ctx.globalAlpha = fade * (d.kind === 'scorch' ? 0.45 : 0.85);
       ctx.translate(d.x, d.y);
-      ctx.fillStyle = '#0f172a';
+      if (d.kind === 'scorch') {
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+        g.addColorStop(0, d.color);
+        g.addColorStop(0.6, d.color);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+      } else {
+        ctx.fillStyle = '#0f172a';
+      }
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.fill();

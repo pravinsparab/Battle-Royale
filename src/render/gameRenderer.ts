@@ -5,6 +5,7 @@ import { Camera } from './camera';
 import { CHUNK_SIZE, WorldChunkCache } from './chunkCache';
 import { TransientDecals } from './decals';
 import { drawDebugOverlay } from './debugOverlay';
+import { FloatingTextPool } from './floatingText';
 import {
   EffectsPool,
   isHiddenFromViewer,
@@ -59,6 +60,8 @@ const CHUNK_BAKE_PAD = 32;
 const MAX_CHUNK_SCALE = 1.5;
 const DEFAULT_VISION = 240;
 
+const HIT_STOP_TIME = 0.04;
+
 const noop = (): void => {};
 
 /** Red edge vignette scaling with missing HP; heartbeat pulse below 25 HP. */
@@ -89,6 +92,9 @@ export class GameRenderer {
   private readonly tracers = new TracerTracker();
   readonly animator: PlayerAnimator;
   readonly decals = new TransientDecals();
+  readonly floatingText = new FloatingTextPool();
+  /** Seconds of render-time freeze (kill hit-stop); sim/transport timing is never affected. */
+  hitStopRemaining = 0;
 
   private readonly ctx: CanvasRenderingContext2D;
   private readonly minimap = new MinimapRenderer();
@@ -163,6 +169,8 @@ export class GameRenderer {
     this.tracers.clear();
     this.animator.reset();
     this.decals.clear();
+    this.floatingText.clear();
+    this.hitStopRemaining = 0;
     this.smoothVisionRadius = DEFAULT_VISION;
   }
 
@@ -172,6 +180,17 @@ export class GameRenderer {
     // Look up victim positions before the animator touches state for this batch.
     for (const ev of events) {
       if (ev.type === 'HIT_CONFIRMED') {
+        if (ev.attackerId === localId) {
+          if (this.currentSettings.showDamageNumbers) {
+            const color = ev.isKill ? '#ef4444' : ev.armorBroken ? '#38bdf8' : '#ffffff';
+            this.floatingText.spawn(String(Math.round(ev.hpDamage)), ev.x, ev.y - 20, color);
+          }
+          if (ev.isKill) {
+            this.hitStopRemaining = HIT_STOP_TIME;
+            this.effects.spawnKillMark(ev.x, ev.y);
+            this.floatingText.spawn('+1', ev.x, ev.y, '#ef4444', 20);
+          }
+        }
         const color = this.animator.colorNear(ev.x, ev.y, 40);
         if (color) this.effects.spawnHitSparks(ev.x, ev.y, color);
       } else if (ev.type === 'ELIMINATED') {
@@ -189,6 +208,7 @@ export class GameRenderer {
         if (ev.weaponId === 'sniper' || ev.weaponId === 'shotgun') camera.addTrauma(0.28);
         else if (ev.weaponId !== 'fists') camera.addTrauma(0.1);
       } else if (ev.type === 'EXPLOSION') {
+        this.decals.add('scorch', ev.x, ev.y, '#1c1917', ev.radius * 0.45);
         const d = Math.hypot(ev.x - camera.x, ev.y - camera.y);
         if (d < 650) camera.addTrauma(0.55 * (1 - d / 650));
       } else if (ev.type === 'DAMAGE_TAKEN' && ev.victimId === localId) {
@@ -214,7 +234,9 @@ export class GameRenderer {
     const quality = this.governor.recordFrame(input.frameMs);
     if (quality !== prevQuality) this.effects.particles.setCapacity(QUALITY_PRESETS[quality].maxParticles);
 
-    const dt = input.dt;
+    const realDt = input.dt;
+    const dt = this.hitStopRemaining > 0 ? 0 : realDt;
+    if (this.hitStopRemaining > 0) this.hitStopRemaining = Math.max(0, this.hitStopRemaining - realDt);
     const local = snap.players.find((p) => p.id === input.localId);
     const aliveOthers = snap.players.filter((p) => p.alive && p.id !== local?.id);
     let spectateTarget: SnapshotPlayer | undefined;
@@ -241,6 +263,7 @@ export class GameRenderer {
     this.effects.update(dt);
     this.tracers.update(snap.projectiles, dt);
     this.decals.update(dt);
+    this.floatingText.update(dt);
     this.animator.update(snap.players, dt, this.renderTime);
 
     const viewW = this.viewW;
@@ -326,6 +349,7 @@ export class GameRenderer {
       world('effects', (f) => {
         renderTracers(f.ctx, this.tracers);
         this.effects.render(f.ctx);
+        this.floatingText.render(f.ctx);
       }),
       world('bushes', (f) =>
         renderStealthBushes(f.ctx, f.map, f.focus, f.snap.players, f.left, f.top, f.right, f.bottom),

@@ -34,6 +34,8 @@ export interface VisualRing {
   maxLife: number;
   /** Draw a "+" at the centre (heal-complete pulse). */
   plus?: boolean;
+  /** Draw an "X" at the centre (local kill mark). */
+  cross?: boolean;
 }
 
 export interface MuzzleFlash {
@@ -71,6 +73,7 @@ export const IMPACT_STYLE: Record<
   metal: { colors: ['#fde68a', '#ffffff'], count: 7, shape: SHAPE_CIRCLE, speed: 260, additive: true },
 };
 
+const EXPLOSION_FLASH_LIFE = 0.06;
 const TRACER_LINGER = 0.15;
 const SNIPER_COLOR = WEAPON_SPECS.sniper.color;
 
@@ -137,6 +140,8 @@ export class EffectsPool {
   readonly particles = new ParticlePool(QUALITY_PRESETS.high.maxParticles);
   rings: VisualRing[] = [];
   muzzleFlashes: MuzzleFlash[] = [];
+  /** Brief additive white discs at explosion centres. */
+  explosionFlashes: { x: number; y: number; r: number; life: number }[] = [];
   /** Mirrors QualityPreset.casings; set by GameRenderer before ingesting events. */
   casingsEnabled = true;
   hitmarkerTimer = 0;
@@ -156,6 +161,7 @@ export class EffectsPool {
     this.particles.clear();
     this.rings = [];
     this.muzzleFlashes = [];
+    this.explosionFlashes = [];
     this.pendingCasings = [];
   }
 
@@ -230,6 +236,7 @@ export class EffectsPool {
           life: 0.32,
           maxLife: 0.32,
         });
+        this.explosionFlashes.push({ x: ev.x, y: ev.y, r: ev.radius * 0.4, life: EXPLOSION_FLASH_LIFE });
         for (let i = 0; i < 14; i++) {
           const a = Math.random() * Math.PI * 2;
           const sp = 80 + Math.random() * 190;
@@ -241,6 +248,21 @@ export class EffectsPool {
             size: 5 + Math.random() * 6,
             color: i % 2 === 0 ? '#ef4444' : '#fde047',
             life: 0.45,
+            additive: true,
+          });
+        }
+        for (let i = 0; i < 8; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = 30 + Math.random() * 60;
+          this.particles.spawn({
+            x: ev.x + Math.cos(a) * 6,
+            y: ev.y + Math.sin(a) * 6,
+            vx: Math.cos(a) * sp,
+            vy: Math.sin(a) * sp,
+            size: 14 + Math.random() * 8,
+            color: '#475569',
+            life: 2,
+            drag: 0.05,
           });
         }
       } else if (ev.type === 'HIT_CONFIRMED' && ev.attackerId === localPlayerId) {
@@ -405,6 +427,15 @@ export class EffectsPool {
       r.life -= dt;
       if (r.life <= 0) this.rings.splice(i, 1);
     }
+    for (let i = this.explosionFlashes.length - 1; i >= 0; i--) {
+      this.explosionFlashes[i].life -= dt;
+      if (this.explosionFlashes[i].life <= 0) this.explosionFlashes.splice(i, 1);
+    }
+  }
+
+  /** Red expanding ring with an X, marking a local kill at the victim position. */
+  spawnKillMark(x: number, y: number): void {
+    this.rings.push({ x, y, startR: 8, endR: 34, color: '#ef4444', life: 0.4, maxLife: 0.4, cross: true });
   }
 
   /** Called once per rendered frame; muzzle flashes count down here. */
@@ -429,6 +460,25 @@ export class EffectsPool {
         ctx.lineTo(r.x, r.y - PLAYER_RADIUS - 8 + arm);
         ctx.stroke();
       }
+      if (r.cross) {
+        const arm = 5 + 5 * t;
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(r.x - arm, r.y - arm);
+        ctx.lineTo(r.x + arm, r.y + arm);
+        ctx.moveTo(r.x + arm, r.y - arm);
+        ctx.lineTo(r.x - arm, r.y + arm);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    for (const f of this.explosionFlashes) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = Math.max(0, f.life / EXPLOSION_FLASH_LIFE);
+      ctx.drawImage(this.sprites.getGlow('#ffffff', f.r), f.x - f.r, f.y - f.r, f.r * 2, f.r * 2);
       ctx.restore();
     }
 
@@ -683,17 +733,8 @@ export function renderPlayersAndCombat(
     renderParachutingPlayer(ctx, p);
   }
 
-  // Smoke clouds above players
-  for (const s of snap.smokes) {
-    const fade = Math.min(1, s.timer / 1.5);
-    ctx.save();
-    ctx.globalAlpha = 0.85 * fade;
-    ctx.fillStyle = '#cbd5e1';
-    ctx.beginPath();
-    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
+  // Smoke clouds above players: 12 drifting puffs, offsets seeded from the smoke id
+  for (const s of snap.smokes) renderSmokeCloud(ctx, s, timeSec);
 
   // Drop plane
   if (snap.phase === 'FLIGHT_DROP') {
@@ -1154,4 +1195,46 @@ export function renderScreenOverlays(
     }
     ctx.restore();
   }
+}
+
+function hashString(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+const SMOKE_PUFFS = 12;
+const SMOKE_DRIFT = 6;
+
+function renderSmokeCloud(
+  ctx: CanvasRenderingContext2D,
+  s: { id: string; x: number; y: number; r: number; timer: number },
+  timeSec: number,
+): void {
+  const fade = Math.min(1, s.timer / 1.5);
+  let seed = hashString(String(s.id)) || 1;
+  const rnd = (): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const puffR = s.r * 0.42;
+  ctx.save();
+  ctx.fillStyle = '#cbd5e1';
+  for (let i = 0; i < SMOKE_PUFFS; i++) {
+    // Keep puff + drift inside s.r so the covered area is unchanged.
+    const maxOff = Math.max(0, s.r - puffR - SMOKE_DRIFT);
+    const ang = rnd() * Math.PI * 2;
+    const dist = i === 0 ? 0 : Math.sqrt(rnd()) * maxOff;
+    const alpha = 0.55 + rnd() * 0.25;
+    const x = s.x + Math.cos(ang) * dist + Math.sin(timeSec + i) * SMOKE_DRIFT;
+    const y = s.y + Math.sin(ang) * dist + Math.cos(timeSec * 0.9 + i * 1.7) * SMOKE_DRIFT;
+    ctx.globalAlpha = alpha * fade;
+    ctx.beginPath();
+    ctx.arc(x, y, puffR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }

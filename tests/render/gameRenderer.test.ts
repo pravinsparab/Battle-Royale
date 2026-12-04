@@ -89,4 +89,30 @@ describe('lowHpVignetteAlpha', () => {
     expect(lowHpVignetteAlpha(20, 0)).toBeCloseTo(0.4, 5);
     expect(lowHpVignetteAlpha(20, 0.25 / 1.2)).toBeCloseTo(0.55, 5);
   });
+
+  const hit = (over: Record<string, unknown> = {}) =>
+    ({ type: 'HIT_CONFIRMED', attackerId: 'me', x: 50, y: 60, hpDamage: 24.6, armorBroken: false, isKill: false, ...over }) as never;
+
+  it('spawns damage numbers for local hits only, and a kill triggers hit-stop + scorch on explosions', () => {
+    const r = makeRenderer();
+    r.resetForMatch(makeMap(1, 'river'));
+    r.ingestEvents([hit(), hit({ attackerId: 'other' })], 'me');
+    expect(r.floatingText.count).toBe(1);
+    expect(r.hitStopRemaining).toBe(0);
+    r.ingestEvents([hit({ isKill: true })], 'me');
+    expect(r.hitStopRemaining).toBe(0.04);
+    expect(r.floatingText.count).toBe(3); // number, number, +1
+    r.ingestEvents([{ type: 'EXPLOSION', x: 0, y: 0, radius: 80 }], 'me');
+    expect(r.decals.count).toBe(1);
+    r.resetForMatch(makeMap(2, 'river'));
+    expect(r.floatingText.count).toBe(0);
+    expect(r.hitStopRemaining).toBe(0);
+  });
+
+  it('suppresses damage numbers when the setting is off', () => {
+    const r = makeRenderer();
+    r.setSettings({ quality: 'high', autoQuality: false, showDamageNumbers: false });
+    r.ingestEvents([hit()], 'me');
+    expect(r.floatingText.count).toBe(0);
+  });
 });
