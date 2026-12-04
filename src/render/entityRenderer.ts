@@ -55,6 +55,7 @@ const CASING_PORT = 14;
 const SHOTGUN_PUMP_DELAY = 0.25;
 const WATER_DROPLET = '#bae6fd';
 const HEAL_GREEN = '#22c55e';
+const ARMOR_CYAN = '#38bdf8';
 
 function isGunId(id: string): id is GunId {
   return id in MUZZLE_FLASH_SIZE;
@@ -216,6 +217,65 @@ export class EffectsPool {
         life: 0.5,
       });
     }
+  }
+
+  spawnHitSparks(x: number, y: number, color: string): void {
+    for (let i = 0; i < 5; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 90 + Math.random() * 90;
+      this.particles.spawn({
+        x,
+        y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        size: 2 + Math.random() * 2,
+        color: i === 0 ? '#ffffff' : color,
+        life: 0.25,
+        drag: 4,
+      });
+    }
+  }
+
+  spawnArmorBreak(x: number, y: number): void {
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.random() * 0.5;
+      const sp = 80 + Math.random() * 100;
+      this.particles.spawn({
+        x,
+        y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        size: 3 + Math.random() * 3,
+        color: ARMOR_CYAN,
+        life: 0.5,
+        drag: 3,
+        shape: SHAPE_RECT,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 16,
+      });
+    }
+    this.rings.push({ x, y, startR: PLAYER_RADIUS, endR: PLAYER_RADIUS + 20, color: ARMOR_CYAN, life: 0.35, maxLife: 0.35 });
+  }
+
+  spawnDeath(x: number, y: number, color: string): void {
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + Math.random() * 0.6;
+      const sp = 70 + Math.random() * 110;
+      this.particles.spawn({
+        x,
+        y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        size: 5 + Math.random() * 4,
+        color,
+        life: 0.7,
+        drag: 3,
+        shape: SHAPE_RECT,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 14,
+      });
+    }
+    this.rings.push({ x, y, startR: PLAYER_RADIUS * 0.8, endR: PLAYER_RADIUS + 46, color, life: 0.5, maxLife: 0.5 });
   }
 
   spawnHealPulse(x: number, y: number): void {

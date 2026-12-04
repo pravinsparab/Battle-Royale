@@ -12,7 +12,7 @@ export const RECOIL_KICK: Record<WeaponId, number> = { fists: 0, pistol: 3, smg:
 const DELETE_AFTER_SEC = 5;
 const TWO_PI = Math.PI * 2;
 const RECOIL_DECAY = 18;
-const KNOCK_DECAY = 14;
+const KNOCK_DECAY = 20;
 const KNOCK_MAGNITUDE = 2;
 const THROW_TIME = 0.3;
 const LAND_TIME = 0.3;
@@ -86,6 +86,20 @@ export class PlayerAnimator {
   lastPosition(id: string): { x: number; y: number; color: string } | undefined {
     const s = this.states.get(id);
     return s ? { x: s.x, y: s.y, color: s.color } : undefined;
+  }
+
+  /** Colour of the closest tracked player within `maxDist` of a point, if any. */
+  colorNear(x: number, y: number, maxDist: number): string | undefined {
+    let best: string | undefined;
+    let bestD = maxDist;
+    for (const s of this.states.values()) {
+      const d = Math.hypot(s.x - x, s.y - y);
+      if (d <= bestD) {
+        bestD = d;
+        best = s.color;
+      }
+    }
+    return best;
   }
 
   reset(): void {

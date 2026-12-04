@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GameRenderer } from '../../src/render/gameRenderer';
+import { GameRenderer, lowHpVignetteAlpha } from '../../src/render/gameRenderer';
 import type { CanvasFactory } from '../../src/render/spriteCache';
 import type { MapData } from '../../src/sim/types';
 
@@ -34,7 +34,11 @@ describe('GameRenderer', () => {
     expect(r.effects.particles.count).toBeGreaterThan(0);
     expect(r.effects.rings.length).toBeGreaterThan(0);
 
+    r.decals.add('tombstone', 0, 0, '#f00');
+    expect(r.decals.count).toBe(1);
+
     r.resetForMatch(makeMap(42, 'desert'));
+    expect(r.decals.count).toBe(0);
     expect(r.effects.particles.count).toBe(0);
     expect(r.effects.rings.length).toBe(0);
     expect(r.animator.get('p1')).toBeUndefined();
@@ -75,5 +79,14 @@ describe('GameRenderer', () => {
     const w = r.screenToWorld(10, 20);
     expect(w.x).toBe(1000 - r.viewW / 2 + 10);
     expect(w.y).toBe(800 - r.viewH / 2 + 20);
+  });
+});
+
+describe('lowHpVignetteAlpha', () => {
+  it('is zero at full HP, scales with damage, and pulses below 25 HP', () => {
+    expect(lowHpVignetteAlpha(100, 0)).toBe(0);
+    expect(lowHpVignetteAlpha(50, 0)).toBeCloseTo(0.25, 5);
+    expect(lowHpVignetteAlpha(20, 0)).toBeCloseTo(0.4, 5);
+    expect(lowHpVignetteAlpha(20, 0.25 / 1.2)).toBeCloseTo(0.55, 5);
   });
 });

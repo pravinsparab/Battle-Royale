@@ -3,6 +3,7 @@ import { getVisionRange } from '../sim/constants';
 import type { MapData, SimEvent } from '../sim/types';
 import { Camera } from './camera';
 import { CHUNK_SIZE, WorldChunkCache } from './chunkCache';
+import { TransientDecals } from './decals';
 import { drawDebugOverlay } from './debugOverlay';
 import { EffectsPool, isHiddenFromViewer, renderPlayersAndCombat, renderPropsAndLoot, renderScreenOverlays } from './entityRenderer';
 import { MinimapRenderer } from './minimapRenderer';
@@ -52,11 +53,33 @@ const DEFAULT_VISION = 240;
 
 const noop = (): void => {};
 
+/** Red edge vignette scaling with missing HP; heartbeat pulse below 25 HP. */
+export function lowHpVignetteAlpha(hp: number, t: number): number {
+  if (hp >= 100) return 0;
+  let a = 0.5 * (1 - Math.max(0, hp) / 100);
+  if (hp < 25) a += 0.15 * Math.pow(Math.max(0, Math.sin(2 * Math.PI * 1.2 * t)), 4);
+  return Math.min(1, a);
+}
+
+function drawLowHpVignette(ctx: CanvasRenderingContext2D, w: number, h: number, local: SnapshotPlayer | undefined, t: number): void {
+  if (!local || !local.alive) return;
+  const a = lowHpVignetteAlpha(local.hp, t);
+  if (a <= 0) return;
+  const r = Math.hypot(w, h) / 2;
+  const g = ctx.createRadialGradient(w / 2, h / 2, r * 0.55, w / 2, h / 2, r);
+  g.addColorStop(0, 'rgba(220,38,38,0)');
+  g.addColorStop(1, 'rgba(220,38,38,1)');
+  ctx.globalAlpha = a;
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+}
+
 /** Owns all per-match render state (camera, effects, caches) and draws a frame through the layer pipeline. */
 export class GameRenderer {
   readonly camera = new Camera();
   readonly effects: EffectsPool;
   readonly animator: PlayerAnimator;
+  readonly decals = new TransientDecals();
 
   private readonly ctx: CanvasRenderingContext2D;
   private readonly minimap = new MinimapRenderer();
@@ -77,6 +100,7 @@ export class GameRenderer {
     this.animator = new PlayerAnimator({
       onFootstep: (x, y, inWater) => this.effects.spawnFootstep(x, y, inWater, this.dustColor()),
       onLand: (x, y) => this.effects.spawnLanding(x, y, this.dustColor()),
+      onArmorBreak: (x, y) => this.effects.spawnArmorBreak(x, y),
       onHealComplete: (x, y) => this.effects.spawnHealPulse(x, y),
     });
     this.currentSettings = { ...settings };
@@ -128,12 +152,26 @@ export class GameRenderer {
     this.camera.snapTo(map.flightPath.planeX, map.flightPath.planeY);
     this.effects.clear();
     this.animator.reset();
+    this.decals.clear();
     this.smoothVisionRadius = DEFAULT_VISION;
   }
 
   ingestEvents(events: SimEvent[], localId: string): void {
     this.effects.casingsEnabled = QUALITY_PRESETS[this.governor.quality].casings;
     this.effects.ingestEvents(events, localId);
+    // Look up victim positions before the animator touches state for this batch.
+    for (const ev of events) {
+      if (ev.type === 'HIT_CONFIRMED') {
+        const color = this.animator.colorNear(ev.x, ev.y, 40);
+        if (color) this.effects.spawnHitSparks(ev.x, ev.y, color);
+      } else if (ev.type === 'ELIMINATED') {
+        const last = this.animator.lastPosition(ev.victimId);
+        if (last) {
+          this.effects.spawnDeath(last.x, last.y, last.color);
+          this.decals.add('tombstone', last.x, last.y, last.color);
+        }
+      }
+    }
     this.animator.ingestEvents(events, this.renderTime);
     const camera = this.camera;
     for (const ev of events) {
@@ -191,6 +229,7 @@ export class GameRenderer {
       return !!shooter && isHiddenFromViewer(shooter, focus, map.bushes, this.smoothVisionRadius);
     };
     this.effects.update(dt);
+    this.decals.update(dt);
     this.animator.update(snap.players, dt, this.renderTime);
 
     const viewW = this.viewW;
@@ -259,7 +298,7 @@ export class GameRenderer {
     return [
       world('world-static', (f) => this.drawWorldStatic(f)),
       world('water-anim', (f) => renderWaterAnimation(f.ctx, f.map, f.left, f.top, f.right, f.bottom, f.snap.elapsed)),
-      world('decals', noop),
+      world('decals', (f) => this.decals.render(f.ctx, f.left, f.top, f.right, f.bottom)),
       world('loot-props', (f) => renderPropsAndLoot(f.ctx, f.snap, f.left, f.top, f.right, f.bottom)),
       world('walls-rocks', (f) => renderWallsAndRocks(f.ctx, f.map, f.left, f.top, f.right, f.bottom)),
       world('players-combat', (f) =>
@@ -281,7 +320,7 @@ export class GameRenderer {
       world('vision', (f) => renderVisionOverlay(f.ctx, f.focus, f.visionRadius)),
       world('storm', (f) => renderStormOverlay(f.ctx, f.snap)),
       world('ambient', noop),
-      screen('post-fx', noop),
+      screen('post-fx', (f) => drawLowHpVignette(f.ctx, f.viewW, f.viewH, f.local, f.renderTime)),
       screen('screen-overlays', (f) =>
         renderScreenOverlays(f.ctx, f.viewW, f.viewH, f.mouseX, f.mouseY, this.effects, f.local),
       ),
