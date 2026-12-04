@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { FIXED_DT, getVisionRange, getVisionTiles, MATCH_CONTENDERS, PLAYER_RADIUS, TILE_SIZE, VEST_SPECS, WORLD_SIZE } from '../src/sim/constants';
+import { FIXED_DT, WEAPON_SPECS, getVisionRange, getVisionTiles, MATCH_CONTENDERS, PLAYER_RADIUS, TILE_SIZE, VEST_SPECS, WORLD_SIZE } from '../src/sim/constants';
 import { tryPickupLoot } from '../src/sim/loot';
 import type { LootDrop } from '../src/sim/types';
 import { SimulationEngine } from '../src/sim/engine';
 import { generateWorld } from '../src/sim/mapGen';
 import { SeededRng } from '../src/sim/rng';
 import { createInitialStorm, isOutsideStorm, stepStorm } from '../src/sim/storm';
-import type { PlayerInput } from '../src/sim/types';
+import type { PlayerInput, SimEvent } from '../src/sim/types';
 import { isPointInWater } from '../src/sim/water';
 
 function idleInput(seq: number, overrides: Partial<PlayerInput> = {}): PlayerInput {
@@ -249,22 +249,29 @@ describe('Minimalist Battle Royale Simulation', () => {
     expect(engine.world.phase).toBe('MATCH_OVER');
     expect(isPointInWater(engine.world.storm.nextX, engine.world.storm.nextY, engine.world.map)).toBe(false);
   });
-  it('emits PROJECTILE_IMPACT at the wall face', () => {
-    const engine = new SimulationEngine(42, [{ id: 'h1', name: 'Hero', color: '#3b82f6' }]);
+  const setupWallShooter = (seed: number) => {
+    const engine = new SimulationEngine(seed, [{ id: 'h1', name: 'Hero', color: '#3b82f6' }]);
     const hero = engine.world.players[0];
     hero.inPlane = false;
     hero.isParachuting = false;
     hero.inventory.guns[0] = { id: 'pistol', ammoInMag: 12 };
     hero.inventory.activeSlot = 0;
-    const wall = engine.world.map.walls.find((w) => w.kind === 'wall' && w.h >= 20 && w.x > 200 && w.y > 200 && !isPointInWater(w.x - 60, w.y + w.h / 2, engine.world.map))!;
+    const wall = engine.world.map.walls.find(
+      (w) => w.kind === 'wall' && w.h >= 20 && w.x > 200 && w.y > 200 && !isPointInWater(w.x - 60, w.y + w.h / 2, engine.world.map),
+    )!;
     expect(wall).toBeDefined();
     engine.world.phase = 'ACTIVE';
     engine.world.crates.length = 0;
     engine.world.barrels.length = 0;
     hero.x = wall.x - 60;
     hero.y = wall.y + wall.h / 2;
+    return { engine, wall };
+  };
+
+  it('emits PROJECTILE_IMPACT at the wall face', () => {
+    const { engine, wall } = setupWallShooter(42);
     const inputs = new Map<string, PlayerInput>();
-    let impact: Extract<import('../src/sim/types').SimEvent, { type: 'PROJECTILE_IMPACT' }> | undefined;
+    let impact: Extract<SimEvent, { type: 'PROJECTILE_IMPACT' }> | undefined;
     for (let i = 1; i <= 60 && !impact; i++) {
       inputs.set('h1', idleInput(i, { fire: true, aimAngle: 0 }));
       engine.step(inputs, FIXED_DT);
@@ -274,7 +281,7 @@ describe('Minimalist Battle Royale Simulation', () => {
     }
     expect(impact).toBeDefined();
     expect(['stone', 'metal']).toContain(impact!.material);
-    const r = 4 + 1;
+    const r = WEAPON_SPECS.pistol.bulletRadius + 1;
     expect(impact!.x).toBeGreaterThanOrEqual(wall.x - r - 6);
     expect(impact!.x).toBeLessThanOrEqual(wall.x + wall.w + r);
     expect(impact!.y).toBeGreaterThanOrEqual(wall.y - r);
@@ -283,16 +290,19 @@ describe('Minimalist Battle Royale Simulation', () => {
 
   it('same seed and inputs produce identical event streams', () => {
     const run = () => {
-      const engine = new SimulationEngine(777, [{ id: 'h1', name: 'Hero', color: '#3b82f6' }]);
-      const all: unknown[] = [];
+      const { engine } = setupWallShooter(42);
+      const all: SimEvent[] = [];
       const inputs = new Map<string, PlayerInput>();
       for (let i = 1; i <= 200; i++) {
-        inputs.set('h1', idleInput(i, { fire: i % 3 === 0, aimAngle: i * 0.1 }));
+        inputs.set('h1', idleInput(i, { fire: true, aimAngle: 0 }));
         engine.step(inputs, FIXED_DT);
         all.push(...engine.world.events);
       }
-      return JSON.stringify(all);
+      return all;
     };
-    expect(run()).toBe(run());
+    const a = run();
+    expect(a.some((e) => e.type === 'SHOT_FIRED')).toBe(true);
+    expect(a.some((e) => e.type === 'PROJECTILE_IMPACT')).toBe(true);
+    expect(JSON.stringify(a)).toBe(JSON.stringify(run()));
   });
 });
