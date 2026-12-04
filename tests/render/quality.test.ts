@@ -53,3 +53,11 @@ describe('isDuskMatch', () => {
     expect(isDuskMatch(8, QUALITY_PRESETS.medium)).toBe(false);
   });
 });
+
+describe('QUALITY_PRESETS ground detail', () => {
+  it('Low skips per-frame ground detail (it has no chunk cache); Medium/High bake it', () => {
+    expect(QUALITY_PRESETS.low.groundDetail).toBe(false);
+    expect(QUALITY_PRESETS.medium.groundDetail).toBe(true);
+    expect(QUALITY_PRESETS.high.groundDetail).toBe(true);
+  });
+});

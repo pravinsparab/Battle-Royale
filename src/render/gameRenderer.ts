@@ -89,7 +89,7 @@ export function lowHpVignetteAlpha(hp: number, t: number): number {
   return Math.min(1, a);
 }
 
-function drawLowHpVignette(ctx: CanvasRenderingContext2D, w: number, h: number, local: SnapshotPlayer | undefined, t: number): void {
+export function drawLowHpVignette(ctx: CanvasRenderingContext2D, w: number, h: number, local: SnapshotPlayer | undefined, t: number): void {
   if (!local || !local.alive) return;
   const a = lowHpVignetteAlpha(local.hp, t);
   if (a <= 0) return;
@@ -97,16 +97,18 @@ function drawLowHpVignette(ctx: CanvasRenderingContext2D, w: number, h: number, 
   const g = ctx.createRadialGradient(w / 2, h / 2, r * 0.55, w / 2, h / 2, r);
   g.addColorStop(0, 'rgba(220,38,38,0)');
   g.addColorStop(1, 'rgba(220,38,38,1)');
+  ctx.save();
   ctx.globalAlpha = a;
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
+  ctx.restore();
 }
 
 /**
  * Outside-zone grading: purple overlay, then desaturation (skipped on Low via quality.postFx).
  * Uses the local player when alive, otherwise the focus (spectate) player.
  */
-function drawOutsideStormGrade(
+export function drawOutsideStormGrade(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
@@ -117,12 +119,15 @@ function drawOutsideStormGrade(
   if (!who || !who.alive || storm.activeR <= 0) return;
   const amount = outsideStormAmount(who, storm);
   if (amount <= 0) return;
+  ctx.save();
   ctx.fillStyle = `rgba(88, 28, 135, ${0.18 * amount})`;
   ctx.fillRect(0, 0, w, h);
-  if (!saturate) return;
-  ctx.globalCompositeOperation = 'saturation';
-  ctx.fillStyle = `rgba(128, 128, 128, ${0.5 * amount})`;
-  ctx.fillRect(0, 0, w, h);
+  if (saturate) {
+    ctx.globalCompositeOperation = 'saturation';
+    ctx.fillStyle = `rgba(128, 128, 128, ${0.5 * amount})`;
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.restore();
 }
 
 /** Owns all per-match render state (camera, effects, caches) and draws a frame through the layer pipeline. */
@@ -162,6 +167,8 @@ export class GameRenderer {
   private winnerId: string | null = null;
   /** Unscaled wall-clock seconds (ignores hit-stop and slow-mo) for celebration timing. */
   private realClock = 0;
+  /** CPU time spent in the previous renderMatch, in ms. */
+  private lastWorkMs = 0;
   /** Recent non-local gunshots within earshot, for off-screen indicators. */
   readonly heardShots: { x: number; y: number; t: number }[] = [];
 
@@ -170,10 +177,19 @@ export class GameRenderer {
     this.sprites = new SpriteCache(factory);
     this.effects = new EffectsPool(factory);
     this.animator = new PlayerAnimator({
-      onFootstep: (x, y, inWater) => this.effects.spawnFootstep(x, y, inWater, this.dustColor()),
-      onLand: (x, y) => this.effects.spawnLanding(x, y, this.dustColor()),
-      onArmorBreak: (x, y) => this.effects.spawnArmorBreak(x, y),
-      onHealComplete: (x, y) => this.effects.spawnHealPulse(x, y),
+      // Per-player effects are tells: never spawn them for players the viewer can't see.
+      onFootstep: (x, y, inWater, id) => {
+        if (!this.isHidden(id)) this.effects.spawnFootstep(x, y, inWater, this.dustColor());
+      },
+      onLand: (x, y, id) => {
+        if (!this.isHidden(id)) this.effects.spawnLanding(x, y, this.dustColor());
+      },
+      onArmorBreak: (x, y, id) => {
+        if (!this.isHidden(id)) this.effects.spawnArmorBreak(x, y);
+      },
+      onHealComplete: (x, y, id) => {
+        if (!this.isHidden(id)) this.effects.spawnHealPulse(x, y);
+      },
     });
     this.currentSettings = { ...settings };
     this.governor = new QualityGovernor(settings.quality, settings.autoQuality);
@@ -222,9 +238,13 @@ export class GameRenderer {
   }
 
   /** Swim wake: one pale particle behind each fast-moving swimmer every 0.08 s. */
+  private isHidden(id: string): boolean {
+    return this.effects.isOwnerHidden?.(id) ?? false;
+  }
+
   private emitWakes(players: readonly SnapshotPlayer[]): void {
     for (const p of players) {
-      if (!p.inWater) continue;
+      if (!p.inWater || this.isHidden(p.id)) continue;
       const a = this.animator.get(p.id);
       if (!a || a.speed <= 30) continue;
       const next = this.wakeTimers.get(p.id) ?? 0;
@@ -445,9 +465,12 @@ export class GameRenderer {
     const map = this.map;
     if (!map) return {};
 
+    const workStart = performance.now();
     this.stats.record(input.frameMs);
     const prevQuality = this.governor.quality;
-    const quality = this.governor.recordFrame(input.frameMs);
+    // Feed the governor the CPU cost of rendering (previous frame), not the frame interval: a vsync or
+    // power-saver frame cap must not strip graphics from a machine that renders comfortably.
+    const quality = this.governor.recordFrame(this.lastWorkMs);
     if (quality !== prevQuality) this.effects.particles.setCapacity(QUALITY_PRESETS[quality].maxParticles);
 
     this.localAim = input.aimAngle;
@@ -530,6 +553,7 @@ export class GameRenderer {
     };
     this.pipeline.render(frame, (c) => this.camera.applyTransform(c, viewW, viewH));
 
+    this.lastWorkMs = performance.now() - workStart;
     return { local, spectateTarget, focus };
   }
 
@@ -585,7 +609,7 @@ export class GameRenderer {
       this.chunkCache.setContext(this.key, Math.min(dpr, MAX_CHUNK_SCALE));
       this.chunkCache.draw(f.ctx, f.left, f.top, f.right, f.bottom);
     } else {
-      drawStaticWorld(f.ctx, f.map, f.left, f.top, f.right, f.bottom, this.groundDetail);
+      drawStaticWorld(f.ctx, f.map, f.left, f.top, f.right, f.bottom, f.quality.groundDetail ? this.groundDetail : undefined);
     }
   }
 

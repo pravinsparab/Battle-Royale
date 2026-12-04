@@ -7,12 +7,14 @@ export interface QualityPreset {
   ambient: boolean;
   postFx: boolean;
   duskVariant: boolean;
+  /** Draw seeded ground decals/pads/paths (baked into chunks; skipped on the per-frame uncached path). */
+  groundDetail: boolean;
 }
 
 export const QUALITY_PRESETS: Record<GraphicsQuality, QualityPreset> = {
-  low: { maxParticles: 300, casings: false, chunkCache: false, ambient: false, postFx: false, duskVariant: false },
-  medium: { maxParticles: 900, casings: true, chunkCache: true, ambient: true, postFx: true, duskVariant: false },
-  high: { maxParticles: 2000, casings: true, chunkCache: true, ambient: true, postFx: true, duskVariant: true },
+  low: { maxParticles: 300, casings: false, chunkCache: false, ambient: false, postFx: false, duskVariant: false, groundDetail: false },
+  medium: { maxParticles: 900, casings: true, chunkCache: true, ambient: true, postFx: true, duskVariant: false, groundDetail: true },
+  high: { maxParticles: 2000, casings: true, chunkCache: true, ambient: true, postFx: true, duskVariant: true, groundDetail: true },
 };
 
 /** Dusk variant: High quality only, on one in four match seeds. */

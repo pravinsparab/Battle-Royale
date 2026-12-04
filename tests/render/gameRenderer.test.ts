@@ -1,11 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GameRenderer, lowHpVignetteAlpha } from '../../src/render/gameRenderer';
+import { GameRenderer, drawLowHpVignette, drawOutsideStormGrade, lowHpVignetteAlpha } from '../../src/render/gameRenderer';
 import type { CanvasFactory } from '../../src/render/spriteCache';
 import type { MapData } from '../../src/sim/types';
 
 function stubCtx(): CanvasRenderingContext2D {
   return new Proxy({} as Record<string, unknown>, {
-    get: (_t, k) => (typeof k === 'string' && k.startsWith('create') && k.endsWith('Gradient') ? () => ({ addColorStop() {} }) : () => {}),
+    get: (_t, k) =>
+      typeof k === 'string' && k.startsWith('create') && k.endsWith('Gradient')
+        ? () => ({ addColorStop() {} })
+        : k === 'measureText'
+          ? () => ({ width: 20 })
+          : () => {},
     set: () => true,
   }) as unknown as CanvasRenderingContext2D;
 }
@@ -156,6 +161,42 @@ describe('lowHpVignetteAlpha', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
+  it('footstep dust is not spawned for a moving player hidden from the viewer, but is for a visible one', () => {
+    vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => stubCtx() }) });
+    const run = (enemyStartX: number): number => {
+      const r = new GameRenderer(stubCtx(), { quality: 'low', autoQuality: false, showDamageNumbers: true }, fakeFactory);
+      const base = makeMap(1, 'river') as unknown as Record<string, unknown>;
+      r.resetForMatch(new Proxy(base, { get: (t, k) => (k in t ? t[k as string] : []) }) as unknown as MapData);
+      const mk = (id: string, x: number) => ({
+        id, x, y: 0, aimAngle: 0, hp: 100, armor: 0, healTimer: 0, alive: true, isParachuting: false, inPlane: false,
+        inWater: false, dashTimer: 0, bushRevealTimer: 0, color: '#f00', inventory: { throwableCount: 0 },
+      });
+      const input = { localId: 'me', spectateIndex: 0, aimAngle: 0, mouseX: 0, mouseY: 0, scoped: false, dt: 0.05, frameMs: 16 };
+      for (let i = 0; i < 12; i++) {
+        const snapBase: Record<string, unknown> = {
+          players: [mk('me', 0), mk('enemy', enemyStartX + i * 10)], projectiles: [], smokes: [], elapsed: 0, phase: 'PLAYING',
+        };
+        r.renderMatch(new Proxy(snapBase, { get: (t, k) => (k in t ? t[k as string] : []) }) as never, input);
+      }
+      return r.effects.particles.count;
+    };
+    expect(run(60)).toBeGreaterThan(0); // visible mover leaves dust
+    expect(run(2000)).toBe(0); // far outside vision: no tell
+  });
+
+  it('auto quality ignores a 30 fps frame-rate cap when render work itself is cheap', () => {
+    vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => stubCtx() }) });
+    const r = new GameRenderer(stubCtx(), { quality: 'high', autoQuality: true, showDamageNumbers: true }, fakeFactory);
+    const base = makeMap(1, 'river') as unknown as Record<string, unknown>;
+    r.resetForMatch(new Proxy(base, { get: (t, k) => (k in t ? t[k as string] : []) }) as unknown as MapData);
+    const me = { id: 'me', x: 0, y: 0, aimAngle: 0, hp: 100, armor: 0, healTimer: 0, alive: true, isParachuting: false, inPlane: false, inventory: { throwableCount: 0 } };
+    const snapBase: Record<string, unknown> = { players: [me], projectiles: [], smokes: [], elapsed: 0, phase: 'PLAYING' };
+    const snap = new Proxy(snapBase, { get: (t, k) => (k in t ? t[k as string] : []) }) as never;
+    const input = { localId: 'me', spectateIndex: 0, aimAngle: 0, mouseX: 0, mouseY: 0, scoped: false, dt: 0.033, frameMs: 33 };
+    for (let i = 0; i < 200; i++) r.renderMatch(snap, input); // 6.6 s of 33 ms frame intervals
+    expect(r.effects.particles.capacity).toBe(2000); // still High
+  });
+
   it('hit-stop freezes effects for 0.04 s of real time, then resumes', () => {
     vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => stubCtx() }) });
     const r = makeRenderer();
@@ -187,5 +228,35 @@ describe('lowHpVignetteAlpha', () => {
     expect(xOf()).toBe(x0);
     r.renderMatch(snap, input);
     expect(xOf()).toBeGreaterThan(x0);
+  });
+});
+
+describe('post-fx helpers', () => {
+  it('the low-HP vignette does not leak alpha or composite into the storm grade', () => {
+    const state = { globalAlpha: 1, globalCompositeOperation: 'source-over', fillStyle: '' as unknown };
+    const stack: (typeof state)[] = [];
+    const fills: { alpha: number; op: string; style: unknown }[] = [];
+    const ctx = new Proxy(state as Record<string, unknown>, {
+      get: (t, k) => {
+        if (k === 'save') return () => stack.push({ ...state });
+        if (k === 'restore') return () => Object.assign(state, stack.pop());
+        if (k === 'fillRect') return () => fills.push({ alpha: state.globalAlpha, op: state.globalCompositeOperation, style: state.fillStyle });
+        if (k === 'createRadialGradient') return () => ({ addColorStop() {} });
+        if (k in t) return t[k as string];
+        return () => {};
+      },
+      set: (t, k, v) => {
+        t[k as string] = v;
+        return true;
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    const local = { alive: true, hp: 40, x: 0, y: 0 } as never;
+    const storm = { activeX: 1000, activeY: 0, activeR: 500 } as never; // player 500 u outside
+    drawLowHpVignette(ctx, 800, 600, local, 0);
+    drawOutsideStormGrade(ctx, 800, 600, storm, local, true);
+    const purple = fills.find((f) => String(f.style).startsWith('rgba(88, 28, 135'));
+    expect(purple?.alpha).toBe(1);
+    expect(state.globalAlpha).toBe(1);
+    expect(state.globalCompositeOperation).toBe('source-over');
   });
 });
