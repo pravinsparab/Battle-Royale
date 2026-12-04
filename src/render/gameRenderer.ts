@@ -5,7 +5,15 @@ import { Camera } from './camera';
 import { CHUNK_SIZE, WorldChunkCache } from './chunkCache';
 import { TransientDecals } from './decals';
 import { drawDebugOverlay } from './debugOverlay';
-import { EffectsPool, isHiddenFromViewer, renderPlayersAndCombat, renderPropsAndLoot, renderScreenOverlays } from './entityRenderer';
+import {
+  EffectsPool,
+  isHiddenFromViewer,
+  renderPlayersAndCombat,
+  renderPropsAndLoot,
+  renderScreenOverlays,
+  renderTracers,
+  TracerTracker,
+} from './entityRenderer';
 import { MinimapRenderer } from './minimapRenderer';
 import { BIOME_PALETTES } from './palette';
 import { PlayerAnimator } from './playerAnimator';
@@ -78,6 +86,7 @@ function drawLowHpVignette(ctx: CanvasRenderingContext2D, w: number, h: number, 
 export class GameRenderer {
   readonly camera = new Camera();
   readonly effects: EffectsPool;
+  private readonly tracers = new TracerTracker();
   readonly animator: PlayerAnimator;
   readonly decals = new TransientDecals();
 
@@ -151,6 +160,7 @@ export class GameRenderer {
     this.key = `${map.seed}_${map.mapId}`;
     this.camera.snapTo(map.flightPath.planeX, map.flightPath.planeY);
     this.effects.clear();
+    this.tracers.clear();
     this.animator.reset();
     this.decals.clear();
     this.smoothVisionRadius = DEFAULT_VISION;
@@ -229,6 +239,7 @@ export class GameRenderer {
       return !!shooter && isHiddenFromViewer(shooter, focus, map.bushes, this.smoothVisionRadius);
     };
     this.effects.update(dt);
+    this.tracers.update(snap.projectiles, dt);
     this.decals.update(dt);
     this.animator.update(snap.players, dt, this.renderTime);
 
@@ -312,7 +323,10 @@ export class GameRenderer {
           f.renderTime,
         ),
       ),
-      world('effects', (f) => this.effects.render(f.ctx)),
+      world('effects', (f) => {
+        renderTracers(f.ctx, this.tracers);
+        this.effects.render(f.ctx);
+      }),
       world('bushes', (f) =>
         renderStealthBushes(f.ctx, f.map, f.focus, f.snap.players, f.left, f.top, f.right, f.bottom),
       ),

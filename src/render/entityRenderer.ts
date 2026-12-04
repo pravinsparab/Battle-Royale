@@ -13,12 +13,12 @@ import {
   type GunId,
   type VestLevel,
 } from '../sim/constants';
-import type { BushCircle, SimEvent } from '../sim/types';
+import type { BushCircle, ImpactMaterial, Projectile, SimEvent } from '../sim/types';
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
 import { getHandPose, heldKindForSlot, muzzleOffset, type HandPose } from './handPoses';
 import { drawHeldItemInHands, renderLootToken } from './itemIcons';
 import { PALETTE } from './palette';
-import { ParticlePool, SHAPE_RECT } from './particlePool';
+import { ParticlePool, SHAPE_CIRCLE, SHAPE_RECT } from './particlePool';
 import { DAMAGE_PIP_WINDOW, type AnimState } from './playerAnimator';
 import { QUALITY_PRESETS } from './quality';
 import { SpriteCache, defaultCanvasFactory, type CanvasFactory } from './spriteCache';
@@ -59,6 +59,78 @@ const ARMOR_CYAN = '#38bdf8';
 
 function isGunId(id: string): id is GunId {
   return id in MUZZLE_FLASH_SIZE;
+}
+
+export const IMPACT_STYLE: Record<
+  ImpactMaterial,
+  { colors: string[]; count: number; shape: 0 | 1; speed: number; additive?: boolean }
+> = {
+  stone: { colors: ['#94a3b8', '#cbd5e1'], count: 5, shape: SHAPE_RECT, speed: 140 },
+  rock: { colors: ['#71717a', '#a1a1aa'], count: 5, shape: SHAPE_CIRCLE, speed: 120 },
+  wood: { colors: ['#b4844e', '#8c6234'], count: 6, shape: SHAPE_RECT, speed: 150 },
+  metal: { colors: ['#fde68a', '#ffffff'], count: 7, shape: SHAPE_CIRCLE, speed: 260, additive: true },
+};
+
+const TRACER_LINGER = 0.15;
+const SNIPER_COLOR = WEAPON_SPECS.sniper.color;
+
+/** Trail length by projectile colour (built from WEAPON_SPECS). */
+const TRAIL_LEN_BY_WEAPON: Partial<Record<GunId, number>> = { sniper: 60, ar: 30, smg: 22, pistol: 22, shotgun: 14 };
+const TRAIL_LEN_BY_COLOR = new Map<string, number>();
+for (const id of Object.keys(TRAIL_LEN_BY_WEAPON) as GunId[]) {
+  TRAIL_LEN_BY_COLOR.set(WEAPON_SPECS[id].color, TRAIL_LEN_BY_WEAPON[id]!);
+}
+
+/** Tracks sniper bullets (first-seen -> latest position) and lingers a fading line once they vanish. */
+export class TracerTracker {
+  private live = new Map<string, { x1: number; y1: number; x2: number; y2: number }>();
+  private fading: { x1: number; y1: number; x2: number; y2: number; age: number }[] = [];
+
+  update(projectiles: Projectile[], dt: number): void {
+    for (const f of this.fading) f.age += dt;
+    this.fading = this.fading.filter((f) => f.age < TRACER_LINGER);
+    const seen = new Set<string>();
+    for (const p of projectiles) {
+      if (p.color !== SNIPER_COLOR) continue;
+      seen.add(p.id);
+      const t = this.live.get(p.id);
+      if (t) {
+        t.x2 = p.x;
+        t.y2 = p.y;
+      } else {
+        this.live.set(p.id, { x1: p.x, y1: p.y, x2: p.x, y2: p.y });
+      }
+    }
+    for (const [id, t] of this.live) {
+      if (!seen.has(id)) {
+        this.fading.push({ ...t, age: 0 });
+        this.live.delete(id);
+      }
+    }
+  }
+
+  forEachLingering(cb: (x1: number, y1: number, x2: number, y2: number, alpha: number) => void): void {
+    for (const f of this.fading) cb(f.x1, f.y1, f.x2, f.y2, Math.max(0, 1 - f.age / TRACER_LINGER));
+  }
+
+  clear(): void {
+    this.live.clear();
+    this.fading = [];
+  }
+}
+
+export function renderTracers(ctx: CanvasRenderingContext2D, tracers: TracerTracker): void {
+  ctx.save();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.5;
+  tracers.forEachLingering((x1, y1, x2, y2, a) => {
+    ctx.globalAlpha = a;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  });
+  ctx.restore();
 }
 
 export class EffectsPool {
@@ -112,6 +184,25 @@ export class EffectsPool {
             this.spawnCasing(px, py, ev.angle);
           }
         }
+      } else if (ev.type === 'PROJECTILE_IMPACT') {
+        const st = IMPACT_STYLE[ev.material];
+        for (let i = 0; i < st.count; i++) {
+          const a = ev.angle + Math.PI + (Math.random() * 2 - 1) * 0.9;
+          const sp = st.speed * (0.6 + Math.random() * 0.4);
+          this.particles.spawn({
+            x: ev.x,
+            y: ev.y,
+            vx: Math.cos(a) * sp,
+            vy: Math.sin(a) * sp,
+            size: 2 + Math.random() * 1.5,
+            color: st.colors[i % st.colors.length],
+            life: 0.25 + Math.random() * 0.1,
+            shape: st.shape,
+            rot: a,
+            vrot: (Math.random() * 2 - 1) * 10,
+            additive: st.additive,
+          });
+        }
       } else if (ev.type === 'CRATE_BROKEN') {
         for (let i = 0; i < 6; i++) {
           const a = (i / 6) * Math.PI * 2 + Math.random() * 0.5;
@@ -121,9 +212,12 @@ export class EffectsPool {
             y: ev.y,
             vx: Math.cos(a) * sp,
             vy: Math.sin(a) * sp,
-            size: 4 + Math.random() * 3,
+            size: 6,
             color: PALETTE.crateFill,
-            life: 0.35,
+            life: 0.45,
+            shape: SHAPE_RECT,
+            rot: Math.random() * Math.PI,
+            vrot: (Math.random() * 2 - 1) * 10,
           });
         }
       } else if (ev.type === 'EXPLOSION') {
@@ -526,10 +620,11 @@ export function renderPlayersAndCombat(
     (viewer ? getVisionRange(viewer.inventory, viewer.inPlane || viewer.isParachuting) : 1800);
   // Projectiles with tapered trails
   for (const p of snap.projectiles) {
-    const tailLen = 24;
+    const tailLen = TRAIL_LEN_BY_COLOR.get(p.color) ?? 24;
     const trail = sprites().getTrail(p.color, tailLen, p.radius * 1.4);
     const th = Math.max(1, Math.ceil(p.radius * 1.4));
     ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
     ctx.translate(p.x, p.y);
     ctx.rotate(Math.atan2(p.vy, p.vx));
     ctx.drawImage(trail, -tailLen, -th / 2, tailLen, th);
