@@ -1,9 +1,26 @@
 import { WORLD_SIZE } from '../sim/constants';
-import type { MapData } from '../sim/types';
+import type { MapData, StormState } from '../sim/types';
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
 import { BIOME_PALETTES } from './palette';
 
+const ZONE_PING_SEC = 1.2;
+const ZONE_EPS = 1;
+
+type NextZone = { nextX: number; nextY: number; nextR: number };
+
+/** True when the storm's announced next circle differs from the previously seen one. */
+export function zoneChanged(prev: NextZone | null, cur: StormState): boolean {
+  if (!prev) return false;
+  return (
+    Math.abs(prev.nextR - cur.nextR) > ZONE_EPS ||
+    Math.abs(prev.nextX - cur.nextX) > ZONE_EPS ||
+    Math.abs(prev.nextY - cur.nextY) > ZONE_EPS
+  );
+}
+
 export class MinimapRenderer {
+  private prevZone: NextZone | null = null;
+  private pingStart = -Infinity;
   private readonly size = 164;
   private cachedStatic: HTMLCanvasElement | null = null;
   private cachedKey = '';
@@ -17,7 +34,11 @@ export class MinimapRenderer {
     const cacheKey = `${map.seed}_${map.mapId}`;
     if (this.cachedKey !== cacheKey || !this.cachedStatic) {
       this.bakeStaticTerrain(map);
+      this.prevZone = null;
+      this.pingStart = -Infinity;
     }
+    if (zoneChanged(this.prevZone, snap.storm)) this.pingStart = snap.elapsed;
+    this.prevZone = { nextX: snap.storm.nextX, nextY: snap.storm.nextY, nextR: snap.storm.nextR };
 
     const pad = 16;
     const s = this.size;
@@ -52,15 +73,35 @@ export class MinimapRenderer {
     ctx.stroke();
     ctx.restore();
 
+    // Zone-change ping: 2 expanding white rings around the new safe zone
+    const pingT = (snap.elapsed - this.pingStart) / ZONE_PING_SEC;
+    if (pingT >= 0 && pingT < 1) {
+      ctx.save();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      const baseR = Math.max(1, snap.storm.nextR * scale);
+      for (const offset of [0, 0.5]) {
+        const k = (pingT + offset) % 1;
+        ctx.globalAlpha = (1 - k) * (1 - pingT * 0.5);
+        ctx.beginPath();
+        ctx.arc(snap.storm.nextX * scale, snap.storm.nextY * scale, baseR + k * 18, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // Flight path line & plane dot
     if (snap.phase === 'FLIGHT_DROP') {
       const fp = map.flightPath;
       ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
       ctx.lineWidth = 1.5;
+      ctx.save();
+      ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(fp.startX * scale, fp.startY * scale);
       ctx.lineTo(fp.endX * scale, fp.endY * scale);
       ctx.stroke();
+      ctx.restore();
 
       ctx.fillStyle = '#facc15';
       ctx.beginPath();
@@ -85,8 +126,18 @@ export class MinimapRenderer {
         ctx.restore();
       }
 
-      // Viewer dot
-      ctx.fillStyle = '#ffffff';
+      // Facing wedge (60°) along aim, then the viewer dot in its colour
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = viewer.color;
+      ctx.beginPath();
+      ctx.moveTo(vx, vy);
+      ctx.arc(vx, vy, 10, viewer.aimAngle - Math.PI / 6, viewer.aimAngle + Math.PI / 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      ctx.fillStyle = viewer.color;
       ctx.strokeStyle = '#0f172a';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
