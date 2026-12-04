@@ -1,5 +1,5 @@
 import { VEST_SPECS, type AmmoType, type BoosterId, type GunId, type ThrowableId, type VestLevel } from '../sim/constants';
-import type { LootDrop } from '../sim/types';
+import type { LootDrop, PlayerEntity } from '../sim/types';
 import { PALETTE } from './palette';
 import type { HandPose, HeldKind } from './handPoses';
 
@@ -456,4 +456,73 @@ export function drawHeldItemInHands(
     ctx.stroke();
   }
   ctx.restore();
+}
+
+const SLOT_BOX = 36;
+
+/** Hotbar glyph for a slot, centred in a 36×36 box (caller scales for DPR). */
+export function drawSlotIcon(ctx: CanvasRenderingContext2D, slot: number, inv: PlayerEntity['inventory']): void {
+  ctx.save();
+  ctx.translate(SLOT_BOX / 2, SLOT_BOX / 2);
+  ctx.scale(1.25, 1.25);
+  if (slot === 0 || slot === 1) {
+    const g = inv.guns[slot];
+    if (g) drawGunIcon(ctx, g.id);
+  } else if (slot === 2) {
+    drawFistGlyph(ctx);
+  } else if (slot === 3) {
+    drawThrowableIcon(ctx, inv.throwableType);
+  } else if (slot === 4) {
+    drawBandageIcon(ctx);
+  } else if (slot === 5) {
+    drawMedkitIcon(ctx);
+  } else {
+    drawBoosterIcon(ctx, slot === 6 ? 'energy' : 'painkiller');
+  }
+  ctx.restore();
+}
+
+/** Small kill-feed glyph for the eliminating weapon/cause, drawn into a 22×12 box. */
+export function drawKillFeedIcon(ctx: CanvasRenderingContext2D, weaponId: string): void {
+  ctx.save();
+  ctx.translate(11, 6);
+  ctx.scale(0.55, 0.55);
+  if (weaponId === 'pistol' || weaponId === 'smg' || weaponId === 'shotgun' || weaponId === 'ar' || weaponId === 'sniper') {
+    ctx.rotate(0.42); // undo the token tilt so the gun reads horizontally
+    drawGunIcon(ctx, weaponId);
+  } else if (weaponId === 'frag' || weaponId === 'smoke') {
+    drawThrowableIcon(ctx, weaponId);
+  } else if (weaponId === 'storm') {
+    ctx.strokeStyle = '#a855f7';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (weaponId === 'fists') {
+    drawFistGlyph(ctx);
+  } else {
+    // Explosions / unknown causes: a burst star
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 10 : 4.5;
+      const a = (i / 10) * Math.PI * 2;
+      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawFistGlyph(ctx: CanvasRenderingContext2D): void {
+  ctx.fillStyle = '#e2e8f0';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(-4, 0, 5, 0, Math.PI * 2);
+  ctx.arc(5, -1, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
 }

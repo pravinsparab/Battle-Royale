@@ -1,11 +1,53 @@
 import { getVisionTiles, PICKUP_RADIUS, VEST_SPECS, WEAPON_SPECS, type VestLevel } from '../sim/constants';
 import type { SimEvent } from '../sim/types';
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
+import { drawKillFeedIcon, drawSlotIcon } from '../render/itemIcons';
 import { renderHowToPlayMarkup } from './howToPlay';
 
 interface KillFeedEntry {
-  text: string;
+  killer: string;
+  victim: string;
+  weaponId: string;
   expiresAt: number;
+}
+
+const SLOT_CANVAS_PX = 72;
+const KF_ICON_W = 22;
+const KF_ICON_H = 12;
+
+const DRAIN_HOLD_SEC = 0.35;
+
+/** HP "damage taken" trailer: holds briefly after a drop, then drains toward the value; snaps up on heal. */
+export class DrainBar {
+  private current = 0;
+  private trail = 0;
+  private hold = 0;
+
+  constructor(private readonly rate = 60) {}
+
+  set(value: number): void {
+    if (value < this.current) this.hold = DRAIN_HOLD_SEC;
+    this.current = value;
+    if (this.trail < value) this.trail = value;
+  }
+
+  update(dt: number): void {
+    if (this.hold > 0) {
+      const used = Math.min(this.hold, dt);
+      this.hold -= used;
+      dt -= used;
+      if (dt <= 0) return;
+    }
+    this.trail = Math.max(this.current, this.trail - this.rate * dt);
+  }
+
+  get trailing(): number {
+    return this.trail;
+  }
+
+  get value(): number {
+    return this.current;
+  }
 }
 
 export interface HudCallbacks {
@@ -21,6 +63,9 @@ export class HudUI {
   private readonly root: HTMLElement;
   private readonly callbacks: HudCallbacks;
   private killFeed: KillFeedEntry[] = [];
+  private killFeedSig = '';
+  private readonly hpDrain = new DrainBar();
+  private lastUpdateMs = 0;
   private summaryShown = false;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
@@ -31,6 +76,9 @@ export class HudUI {
 
   reset(): void {
     this.killFeed = [];
+    this.killFeedSig = '';
+    this.hpDrain.set(100);
+    this.hpDrain.update(10);
     this.summaryShown = false;
     this.root.querySelector('#summary-modal')?.classList.add('hidden');
     this.root.querySelector('#help-modal')?.classList.add('hidden');
@@ -57,7 +105,9 @@ export class HudUI {
     for (const ev of events) {
       if (ev.type === 'ELIMINATED') {
         this.killFeed.unshift({
-          text: `${ev.killerName} x ${ev.victimName}`,
+          killer: ev.killerName,
+          victim: ev.victimName,
+          weaponId: ev.weaponId,
           expiresAt: now + 5500,
         });
         if (this.killFeed.length > 4) this.killFeed.pop();
@@ -88,7 +138,22 @@ export class HudUI {
 
     // Kill feed
     const kfEl = this.root.querySelector('#hud-killfeed')!;
-    kfEl.innerHTML = this.killFeed.map((k) => `<div class="kf-item">${escapeHtml(k.text)}</div>`).join('');
+    const kfSig = this.killFeed.map((k) => `${k.expiresAt}`).join('|');
+    if (kfSig !== this.killFeedSig) {
+      this.killFeedSig = kfSig;
+      kfEl.innerHTML = this.killFeed
+        .map(
+          (k) =>
+            `<div class="kf-item"><span>${escapeHtml(k.killer)}</span><canvas class="kf-icon" width="${KF_ICON_W * 2}" height="${KF_ICON_H * 2}"></canvas><span>${escapeHtml(k.victim)}</span></div>`,
+        )
+        .join('');
+      kfEl.querySelectorAll<HTMLCanvasElement>('canvas.kf-icon').forEach((c, idx) => {
+        const g = c.getContext('2d');
+        if (!g) return;
+        g.scale(2, 2);
+        drawKillFeedIcon(g, this.killFeed[idx].weaponId);
+      });
+    }
 
     // Smart contextual action prompt
     const promptEl = this.root.querySelector('#hud-prompt')!;
@@ -110,6 +175,11 @@ export class HudUI {
     const boostPct = subject ? Math.max(0, Math.min(100, subject.boost)) : 0;
 
     (this.root.querySelector('#hp-fill') as HTMLElement).style.width = `${hpPct}%`;
+    const dtSec = this.lastUpdateMs > 0 ? Math.min(0.25, (now - this.lastUpdateMs) / 1000) : 0;
+    this.lastUpdateMs = now;
+    this.hpDrain.set(hpPct);
+    this.hpDrain.update(dtSec);
+    (this.root.querySelector('#hp-drain') as HTMLElement).style.width = `${this.hpDrain.trailing}%`;
     const armorFillEl = this.root.querySelector('#armor-fill') as HTMLElement;
     armorFillEl.style.width = `${armorPct}%`;
     armorFillEl.style.background = vestLvl > 0 ? VEST_SPECS[vestLvl].color : '#0284c7';
@@ -179,9 +249,22 @@ export class HudUI {
           metaEl.textContent = `x${inv.painkillers}`;
         }
 
-        if (slotEl.dataset.iconKey !== iconKey) {
-          slotEl.dataset.iconKey = iconKey;
-          iconEl.innerHTML = getSlotSvgIcon(iconKey);
+        const iconSig = `${iconKey}:${metaEl.textContent ?? ''}`;
+        if (slotEl.dataset.iconKey !== iconSig) {
+          slotEl.dataset.iconKey = iconSig;
+          let canvas = iconEl.querySelector('canvas');
+          if (!canvas) {
+            canvas = document.createElement('canvas');
+            canvas.width = SLOT_CANVAS_PX;
+            canvas.height = SLOT_CANVAS_PX;
+            iconEl.replaceChildren(canvas);
+          }
+          const g = canvas.getContext('2d');
+          if (g) {
+            g.setTransform(SLOT_CANVAS_PX / 36, 0, 0, SLOT_CANVAS_PX / 36, 0, 0);
+            g.clearRect(0, 0, 36, 36);
+            if (iconKey !== 'empty') drawSlotIcon(g, i, inv);
+          }
         }
       }
     }
@@ -251,7 +334,7 @@ export class HudUI {
       <div class="hud-bottom">
         <div class="vitals-panel">
           <div class="vitals-row">
-            <div class="bar-wrap"><div id="hp-fill" class="bar-fill hp"></div><span id="hp-text">100 HP</span></div>
+            <div class="bar-wrap"><div id="hp-drain" class="bar-fill hp-drain"></div><div id="hp-fill" class="bar-fill hp"></div><span id="hp-text">100 HP</span></div>
             <div class="bar-wrap"><div id="armor-fill" class="bar-fill armor"></div><span id="armor-text">NO VEST</span></div>
             <div class="bar-wrap boost-wrap"><div id="boost-fill" class="bar-fill boost"></div><span id="boost-text">BOOST 0</span></div>
             <div id="dash-pill" class="hud-pill ready">DASH READY [SPACE]</div>
@@ -348,36 +431,6 @@ function findSwapPromptGun(player: SnapshotPlayer, snap: WorldSnapshot): string 
   return null;
 }
 
-function getSlotSvgIcon(key: string): string {
-  switch (key) {
-    case 'pistol':
-      return `<svg viewBox="0 0 28 18"><rect x="5" y="3" width="16" height="5" rx="1" fill="#cbd5e1"/><rect x="5" y="8" width="5" height="7" rx="1" fill="#64748b"/></svg>`;
-    case 'smg':
-      return `<svg viewBox="0 0 28 18"><rect x="3" y="4" width="17" height="5" rx="1" fill="#94a3b8"/><rect x="20" y="5" width="5" height="3" fill="#cbd5e1"/><rect x="11" y="9" width="3" height="6" fill="#64748b"/><rect x="4" y="9" width="4" height="5" fill="#475569"/></svg>`;
-    case 'shotgun':
-      return `<svg viewBox="0 0 28 18"><rect x="2" y="7" width="8" height="4" rx="1" fill="#b45309"/><rect x="9" y="5" width="17" height="3.5" fill="#cbd5e1"/><rect x="13" y="8.5" width="7" height="2.5" fill="#92400e"/></svg>`;
-    case 'ar':
-      return `<svg viewBox="0 0 28 18"><rect x="2" y="6" width="6" height="4" fill="#475569"/><rect x="8" y="5" width="13" height="5" fill="#94a3b8"/><rect x="21" y="6" width="6" height="3" fill="#cbd5e1"/><rect x="13" y="10" width="3.5" height="5" fill="#f59e0b"/></svg>`;
-    case 'sniper':
-      return `<svg viewBox="0 0 28 18"><rect x="2" y="8" width="6" height="3.5" fill="#475569"/><rect x="8" y="7" width="9" height="3.5" fill="#94a3b8"/><rect x="17" y="7.5" width="10" height="2" fill="#e2e8f0"/><rect x="9" y="3.5" width="8" height="2.5" rx="1" fill="#38bdf8"/></svg>`;
-    case 'fists':
-      return `<svg viewBox="0 0 28 18"><circle cx="10" cy="9" r="4" fill="#e2e8f0"/><circle cx="18" cy="9" r="4" fill="#e2e8f0"/></svg>`;
-    case 'frag':
-      return `<svg viewBox="0 0 28 18"><ellipse cx="14" cy="10" rx="5" ry="6" fill="#16a34a"/><rect x="12" y="2" width="4" height="2.5" fill="#94a3b8"/><circle cx="18" cy="4" r="2" fill="none" stroke="#facc15" stroke-width="1.3"/></svg>`;
-    case 'smoke':
-      return `<svg viewBox="0 0 28 18"><rect x="10" y="3" width="8" height="12" rx="1.5" fill="#94a3b8"/><rect x="10" y="7" width="8" height="3" fill="#38bdf8"/></svg>`;
-    case 'bandage':
-      return `<svg viewBox="0 0 28 18"><rect x="6" y="5" width="16" height="8" rx="2" fill="#f8fafc"/><rect x="12.5" y="6.5" width="3" height="5" fill="#ef4444"/><rect x="11.5" y="7.5" width="5" height="3" fill="#ef4444"/></svg>`;
-    case 'medkit':
-      return `<svg viewBox="0 0 28 18"><rect x="7" y="5" width="14" height="10" rx="1.5" fill="#f8fafc"/><rect x="11" y="2.5" width="6" height="2.5" fill="#cbd5e1"/><rect x="12.5" y="7" width="3" height="6" fill="#ef4444"/><rect x="11" y="8.5" width="6" height="3" fill="#ef4444"/></svg>`;
-    case 'energy':
-      return `<svg viewBox="0 0 28 18"><rect x="10" y="2.5" width="8" height="13" rx="1.5" fill="#0ea5e9"/><rect x="10" y="2.5" width="8" height="2.5" fill="#e2e8f0"/><polygon points="15,6 11.5,10 14,10 13,14 16.5,9.5 14,9.5" fill="#facc15"/></svg>`;
-    case 'painkiller':
-      return `<svg viewBox="0 0 28 18"><rect x="9" y="5.5" width="10" height="10" rx="1.5" fill="#f97316"/><rect x="10.5" y="2.5" width="7" height="3" fill="#f8fafc"/><rect x="13" y="7.5" width="2" height="6" fill="#fef08a"/><rect x="11" y="9.5" width="6" height="2" fill="#fef08a"/></svg>`;
-    default:
-      return `<svg viewBox="0 0 28 18"><circle cx="14" cy="9" r="3" fill="#475569"/></svg>`;
-  }
-}
 
 function escapeHtml(str: string): string {
   return str.replace(/[&<>"']/g, (ch) => {

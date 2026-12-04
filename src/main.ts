@@ -1,3 +1,5 @@
+import '@fontsource/rajdhani/600.css';
+import '@fontsource/rajdhani/700.css';
 import './styles.css';
 import { SynthAudio } from './audio/synthAudio';
 import { LocalTransport } from './net/localTransport';
