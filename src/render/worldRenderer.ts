@@ -3,14 +3,39 @@ import type { MapData } from '../sim/types';
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
 import { BIOME_PALETTES, PALETTE } from './palette';
 
-export function renderWorldBackground(
-  ctx: CanvasRenderingContext2D,
+type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+/** Bounding box of a water zone including its sand bank. */
+function waterZoneBounds(wz: MapData['waterZones'][number]): [number, number, number, number] {
+  if (wz.shape === 'circle') {
+    const r = wz.r + 14;
+    return [wz.x - r, wz.y - r, wz.x + r, wz.y + r];
+  }
+  const x2 = wz.x2 ?? wz.x;
+  const y2 = wz.y2 ?? wz.y;
+  const pad = wz.r + 13;
+  return [Math.min(wz.x, x2) - pad, Math.min(wz.y, y2) - pad, Math.max(wz.x, x2) + pad, Math.max(wz.y, y2) + pad];
+}
+
+function waterZoneVisible(
+  wz: MapData['waterZones'][number],
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+): boolean {
+  const [x0, y0, x1, y1] = waterZoneBounds(wz);
+  return !(x1 < left || x0 > right || y1 < top || y0 > bottom);
+}
+
+/** Everything static in the world surface (cacheable per chunk). Bounds cull grid, water and labels. */
+export function drawStaticWorld(
+  ctx: Ctx2D,
   map: MapData,
-  camX: number,
-  camY: number,
-  viewW: number,
-  viewH: number,
-  timeSec: number,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
 ): void {
   const biome = BIOME_PALETTES[map.mapId];
 
@@ -51,30 +76,31 @@ export function renderWorldBackground(
   }
 
   // 3. Subtle 80px tactical grid
-  const left = Math.max(0, camX - viewW / 2);
-  const top = Math.max(0, camY - viewH / 2);
-  const right = Math.min(WORLD_SIZE, camX + viewW / 2);
-  const bottom = Math.min(WORLD_SIZE, camY + viewH / 2);
+  const gl = Math.max(0, left);
+  const gt = Math.max(0, top);
+  const gr = Math.min(WORLD_SIZE, right);
+  const gb = Math.min(WORLD_SIZE, bottom);
   const step = 80;
-  const startX = Math.floor(left / step) * step;
-  const startY = Math.floor(top / step) * step;
+  const startX = Math.floor(gl / step) * step;
+  const startY = Math.floor(gt / step) * step;
 
   ctx.strokeStyle = map.baseTerrain === 'water' ? 'rgba(255,255,255,0.06)' : biome.floorGrid;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let gx = startX; gx <= right; gx += step) {
-    ctx.moveTo(gx, top);
-    ctx.lineTo(gx, bottom);
+  for (let gx = startX; gx <= gr; gx += step) {
+    ctx.moveTo(gx, gt);
+    ctx.lineTo(gx, gb);
   }
-  for (let gy = startY; gy <= bottom; gy += step) {
-    ctx.moveTo(left, gy);
-    ctx.lineTo(right, gy);
+  for (let gy = startY; gy <= gb; gy += step) {
+    ctx.moveTo(gl, gy);
+    ctx.lineTo(gr, gy);
   }
   ctx.stroke();
 
-  // 4. Rivers, creeks, ponds, and desert oases
+  // 4. Static water bands (sand bank / shallow / deep), culled
   for (const wz of map.waterZones) {
-    drawWaterZone(ctx, wz, biome.shoreSand, biome.waterShallow, biome.waterDeep, timeSec);
+    if (!waterZoneVisible(wz, left, top, right, bottom)) continue;
+    drawWaterZoneStatic(ctx, wz, biome.shoreSand, biome.waterShallow, biome.waterDeep);
   }
 
   // 5. Bridges drawn cleanly ABOVE water bodies
@@ -120,15 +146,63 @@ export function renderWorldBackground(
     if (poi.x < left - 200 || poi.x > right + 200 || poi.y < top - 80 || poi.y > bottom + 80) continue;
     ctx.fillText(poi.name.toUpperCase(), poi.x, poi.y);
   }
+
+  // 8. Wall and rock shadows (under props and bodies)
+  ctx.fillStyle = PALETTE.shadow;
+  for (const w of map.walls) {
+    if (w.x + w.w < left || w.x > right || w.y + w.h < top || w.y > bottom) continue;
+    ctx.fillRect(w.x + 6, w.y + 6, w.w, w.h);
+  }
+  for (const r of map.rocks) {
+    if (r.x + r.r < left || r.x - r.r > right || r.y + r.r < top || r.y - r.r > bottom) continue;
+    ctx.beginPath();
+    ctx.arc(r.x + 5, r.y + 5, r.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
-function drawWaterZone(
+/** Per-frame animated water details: pond ripple rings and river current dashes. */
+export function renderWaterAnimation(
   ctx: CanvasRenderingContext2D,
+  map: MapData,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+  timeSec: number,
+): void {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const wz of map.waterZones) {
+    if (!waterZoneVisible(wz, left, top, right, bottom)) continue;
+    if (wz.shape === 'circle') {
+      const pulse = (timeSec * 0.4) % 1;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(wz.x, wz.y, wz.r * (0.3 + pulse * 0.45), 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.setLineDash([28, 36]);
+      ctx.lineDashOffset = -timeSec * 36;
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.24)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(wz.x, wz.y);
+      ctx.lineTo(wz.x2 ?? wz.x, wz.y2 ?? wz.y);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawWaterZoneStatic(
+  ctx: Ctx2D,
   wz: MapData['waterZones'][number],
   shoreSand: string,
   waterShallow: string,
   waterDeep: string,
-  timeSec: number,
 ): void {
   ctx.save();
   ctx.lineCap = 'round';
@@ -149,51 +223,22 @@ function drawWaterZone(
     ctx.beginPath();
     ctx.arc(wz.x, wz.y, Math.max(8, wz.r - 12), 0, Math.PI * 2);
     ctx.fill();
-
-    // Gentle animated ripple ring inside pond/oasis
-    const pulse = (timeSec * 0.4) % 1;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.arc(wz.x, wz.y, wz.r * (0.3 + pulse * 0.45), 0, Math.PI * 2);
-    ctx.stroke();
   } else {
     const x2 = wz.x2 ?? wz.x;
     const y2 = wz.y2 ?? wz.y;
-
-    // Sand bank
-    ctx.strokeStyle = shoreSand;
-    ctx.lineWidth = wz.r * 2 + 26;
-    ctx.beginPath();
-    ctx.moveTo(wz.x, wz.y);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-
-    // Shallow edge
-    ctx.strokeStyle = waterShallow;
-    ctx.lineWidth = wz.r * 2 + 8;
-    ctx.beginPath();
-    ctx.moveTo(wz.x, wz.y);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-
-    // Deep river center
-    ctx.strokeStyle = waterDeep;
-    ctx.lineWidth = Math.max(16, wz.r * 2 - 22);
-    ctx.beginPath();
-    ctx.moveTo(wz.x, wz.y);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-
-    // Subtle flowing current dashes
-    ctx.setLineDash([28, 36]);
-    ctx.lineDashOffset = -timeSec * 36;
-    ctx.strokeStyle = 'rgba(224, 242, 254, 0.24)';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(wz.x, wz.y);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
+    const bands: [string, number][] = [
+      [shoreSand, wz.r * 2 + 26],
+      [waterShallow, wz.r * 2 + 8],
+      [waterDeep, Math.max(16, wz.r * 2 - 22)],
+    ];
+    for (const [color, width] of bands) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(wz.x, wz.y);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
@@ -207,19 +252,6 @@ export function renderWallsAndRocks(
   bottom: number,
 ): void {
   const biome = BIOME_PALETTES[map.mapId];
-
-  // Shadows first
-  ctx.fillStyle = PALETTE.shadow;
-  for (const w of map.walls) {
-    if (w.x + w.w < left || w.x > right || w.y + w.h < top || w.y > bottom) continue;
-    ctx.fillRect(w.x + 6, w.y + 6, w.w, w.h);
-  }
-  for (const r of map.rocks) {
-    if (r.x + r.r < left || r.x - r.r > right || r.y + r.r < top || r.y - r.r > bottom) continue;
-    ctx.beginPath();
-    ctx.arc(r.x + 5, r.y + 5, r.r, 0, Math.PI * 2);
-    ctx.fill();
-  }
 
   // Wall bodies
   for (const w of map.walls) {

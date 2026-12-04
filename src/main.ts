@@ -17,7 +17,8 @@ import {
   renderStormOverlay,
   renderVisionOverlay,
   renderWallsAndRocks,
-  renderWorldBackground,
+  drawStaticWorld,
+  renderWaterAnimation,
 } from './render/worldRenderer';
 import { getVisionRange, MAP_CONFIGS, type MapId, type MapSelectionId } from './sim/constants';
 import { generateWorld } from './sim/mapGen';
@@ -342,7 +343,8 @@ function renderFrame(snap: WorldSnapshot, dt: number, localAimAngle: number): vo
   ctx.save();
   ctx.translate(viewW / 2 - camX, viewH / 2 - camY);
 
-  renderWorldBackground(ctx, activeMap, camX, camY, viewW, viewH, snap.elapsed);
+  drawStaticWorld(ctx, activeMap, left, top, right, bottom);
+  renderWaterAnimation(ctx, activeMap, left, top, right, bottom, snap.elapsed);
   renderPropsAndLoot(ctx, snap, left, top, right, bottom);
   renderWallsAndRocks(ctx, activeMap, left, top, right, bottom);
   renderPlayersAndCombat(ctx, snap, focus, activeMap.bushes, smoothVisionRadius);
