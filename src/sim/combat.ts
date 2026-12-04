@@ -33,9 +33,11 @@ import type { SpatialGrid } from './spatialGrid';
 import type {
   BarrelProp,
   CrateProp,
+  ImpactMaterial,
   PlayerEntity,
   PlayerInput,
   Projectile,
+  WallRect,
   WorldState,
 } from './types';
 
@@ -376,6 +378,26 @@ export function stepProjectiles(dt: number, ctx: CombatContext): void {
     const hit = findEarliestSegmentHit(p, ctx);
     if (!hit) continue;
 
+    if (hit.kind !== 'player') {
+      const material: ImpactMaterial =
+        hit.kind === 'wall'
+          ? hit.wall?.kind === 'container'
+            ? 'metal'
+            : 'stone'
+          : hit.kind === 'rock'
+            ? 'rock'
+            : hit.kind === 'crate'
+              ? 'wood'
+              : 'metal';
+      ctx.world.events.push({
+        type: 'PROJECTILE_IMPACT',
+        x: p.prevX + (p.x - p.prevX) * hit.t,
+        y: p.prevY + (p.y - p.prevY) * hit.t,
+        angle: Math.atan2(p.vy, p.vx),
+        material,
+      });
+    }
+
     if (hit.kind === 'crate' && hit.crate) {
       damageCrate(hit.crate, p.damage, ctx);
     } else if (hit.kind === 'barrel' && hit.barrel) {
@@ -629,6 +651,7 @@ function detonateExplosion(
 interface HitCandidate {
   t: number;
   kind: 'wall' | 'rock' | 'crate' | 'barrel' | 'player';
+  wall?: WallRect;
   crate?: CrateProp;
   barrel?: BarrelProp;
   player?: PlayerEntity;
@@ -651,7 +674,7 @@ function findEarliestSegmentHit(p: Projectile, ctx: CombatContext): HitCandidate
       wall.x + wall.w + p.radius,
       wall.y + wall.h + p.radius,
     );
-    if (t !== null) checkBest({ t, kind: 'wall' });
+    if (t !== null) checkBest({ t, kind: 'wall', wall });
   }
 
   for (const rock of ctx.staticIndex.rocks.querySegment(p.prevX, p.prevY, p.x, p.y, p.radius + 45)) {

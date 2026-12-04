@@ -270,10 +270,13 @@ export interface MapData {
   flightPath: FlightPath;
 }
 
+export type ImpactMaterial = 'stone' | 'rock' | 'wood' | 'metal';
+
 export type SimEvent =
   | { type: 'SHOT_FIRED'; x: number; y: number; angle: number; weaponId: string; ownerId: string }
   | { type: 'HIT_CONFIRMED'; attackerId: string; x: number; y: number; hpDamage: number; armorBroken: boolean; isKill: boolean }
   | { type: 'DAMAGE_TAKEN'; victimId: string; sourceAngle: number; amount: number }
+  | { type: 'PROJECTILE_IMPACT'; x: number; y: number; angle: number; material: ImpactMaterial }
   | { type: 'CRATE_BROKEN'; x: number; y: number }
   | { type: 'EXPLOSION'; x: number; y: number; radius: number }
   | { type: 'DASH'; x: number; y: number; playerId: string }

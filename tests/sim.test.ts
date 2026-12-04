@@ -249,4 +249,50 @@ describe('Minimalist Battle Royale Simulation', () => {
     expect(engine.world.phase).toBe('MATCH_OVER');
     expect(isPointInWater(engine.world.storm.nextX, engine.world.storm.nextY, engine.world.map)).toBe(false);
   });
+  it('emits PROJECTILE_IMPACT at the wall face', () => {
+    const engine = new SimulationEngine(42, [{ id: 'h1', name: 'Hero', color: '#3b82f6' }]);
+    const hero = engine.world.players[0];
+    hero.inPlane = false;
+    hero.isParachuting = false;
+    hero.inventory.guns[0] = { id: 'pistol', ammoInMag: 12 };
+    hero.inventory.activeSlot = 0;
+    const wall = engine.world.map.walls.find((w) => w.kind === 'wall' && w.h >= 20 && w.x > 200 && w.y > 200 && !isPointInWater(w.x - 60, w.y + w.h / 2, engine.world.map))!;
+    expect(wall).toBeDefined();
+    engine.world.phase = 'ACTIVE';
+    engine.world.crates.length = 0;
+    engine.world.barrels.length = 0;
+    hero.x = wall.x - 60;
+    hero.y = wall.y + wall.h / 2;
+    const inputs = new Map<string, PlayerInput>();
+    let impact: Extract<import('../src/sim/types').SimEvent, { type: 'PROJECTILE_IMPACT' }> | undefined;
+    for (let i = 1; i <= 60 && !impact; i++) {
+      inputs.set('h1', idleInput(i, { fire: true, aimAngle: 0 }));
+      engine.step(inputs, FIXED_DT);
+      for (const e of engine.world.events) {
+        if (e.type === 'PROJECTILE_IMPACT' && Math.abs(e.y - (wall.y + wall.h / 2)) < 1) impact = e;
+      }
+    }
+    expect(impact).toBeDefined();
+    expect(['stone', 'metal']).toContain(impact!.material);
+    const r = 4 + 1;
+    expect(impact!.x).toBeGreaterThanOrEqual(wall.x - r - 6);
+    expect(impact!.x).toBeLessThanOrEqual(wall.x + wall.w + r);
+    expect(impact!.y).toBeGreaterThanOrEqual(wall.y - r);
+    expect(impact!.y).toBeLessThanOrEqual(wall.y + wall.h + r);
+  });
+
+  it('same seed and inputs produce identical event streams', () => {
+    const run = () => {
+      const engine = new SimulationEngine(777, [{ id: 'h1', name: 'Hero', color: '#3b82f6' }]);
+      const all: unknown[] = [];
+      const inputs = new Map<string, PlayerInput>();
+      for (let i = 1; i <= 200; i++) {
+        inputs.set('h1', idleInput(i, { fire: i % 3 === 0, aimAngle: i * 0.1 }));
+        engine.step(inputs, FIXED_DT);
+        all.push(...engine.world.events);
+      }
+      return JSON.stringify(all);
+    };
+    expect(run()).toBe(run());
+  });
 });
