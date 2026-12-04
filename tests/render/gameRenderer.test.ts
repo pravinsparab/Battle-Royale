@@ -134,6 +134,19 @@ describe('lowHpVignetteAlpha', () => {
     expect(r.heardShots).toHaveLength(0);
   });
 
+  it('MATCH_OVER starts the victory celebration (confetti only for a local win); reset clears it', () => {
+    const r = makeRenderer();
+    r.resetForMatch(makeMap(5, 'river'));
+    r.ingestEvents([{ type: 'MATCH_OVER', winnerId: 'bot1', winnerName: 'Bot' } as never], 'me');
+    expect(r.victory.active).toBe(true);
+    expect(r.confetti.count).toBe(0);
+    r.ingestEvents([{ type: 'MATCH_OVER', winnerId: 'me', winnerName: 'Me' } as never], 'me');
+    expect(r.confetti.count).toBe(160);
+    r.resetForMatch(makeMap(6, 'river'));
+    expect(r.victory.active).toBe(false);
+    expect(r.confetti.count).toBe(0);
+  });
+
   it('suppresses damage numbers when the setting is off', () => {
     const r = makeRenderer();
     r.setSettings({ quality: 'high', autoQuality: false, showDamageNumbers: false });

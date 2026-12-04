@@ -4,6 +4,7 @@ import { drawChevron, edgeIndicator } from './indicators';
 import type { MapData, SimEvent, StormState } from '../sim/types';
 import { outsideStormAmount, stormEdgePoints, stormSegmentsFor } from './stormFx';
 import { Camera } from './camera';
+import { ConfettiBurst, VictoryCelebration } from './confetti';
 import { generateGroundDetail, type GroundDetail } from './groundDecals';
 import { CHUNK_SIZE, WorldChunkCache } from './chunkCache';
 import { TransientDecals } from './decals';
@@ -156,6 +157,11 @@ export class GameRenderer {
   private ambientAcc = 0;
   private localAim = 0;
   private scopedActive = false;
+  readonly victory = new VictoryCelebration();
+  readonly confetti = new ConfettiBurst();
+  private winnerId: string | null = null;
+  /** Unscaled wall-clock seconds (ignores hit-stop and slow-mo) for celebration timing. */
+  private realClock = 0;
   /** Recent non-local gunshots within earshot, for off-screen indicators. */
   readonly heardShots: { x: number; y: number; t: number }[] = [];
 
@@ -353,6 +359,9 @@ export class GameRenderer {
     this.leafTimers.clear();
     this.wakeTimers.clear();
     this.heardShots.length = 0;
+    this.victory.reset();
+    this.confetti.clear();
+    this.winnerId = null;
     this.key = `${map.seed}_${map.mapId}`;
     this.camera.snapTo(map.flightPath.planeX, map.flightPath.planeY);
     this.camera.zoom = this.camera.targetZoom = FLIGHT_ZOOM;
@@ -392,6 +401,12 @@ export class GameRenderer {
           this.effects.spawnDeath(last.x, last.y, last.color);
           this.decals.add('tombstone', last.x, last.y, last.color);
         }
+      } else if (ev.type === 'MATCH_OVER') {
+        const color = (ev.winnerId && this.animator.lastPosition(ev.winnerId)?.color) || '#facc15';
+        const isLocalWinner = ev.winnerId !== null && ev.winnerId === localId;
+        this.winnerId = ev.winnerId;
+        this.victory.start(color, isLocalWinner, this.realClock);
+        if (isLocalWinner) this.confetti.burst(color, this.viewW);
       }
     }
     this.animator.ingestEvents(events, this.renderTime);
@@ -437,7 +452,9 @@ export class GameRenderer {
 
     this.localAim = input.aimAngle;
     const realDt = input.dt;
-    const dt = this.hitStopRemaining > 0 ? 0 : realDt;
+    this.realClock += realDt;
+    this.confetti.update(realDt);
+    const dt = this.hitStopRemaining > 0 ? 0 : realDt * this.victory.timeScale(this.realClock);
     if (this.hitStopRemaining > 0) this.hitStopRemaining = Math.max(0, this.hitStopRemaining - realDt);
     const local = snap.players.find((p) => p.id === input.localId);
     const aliveOthers = snap.players.filter((p) => p.alive && p.id !== local?.id);
@@ -448,7 +465,12 @@ export class GameRenderer {
     }
 
     const focus = local?.alive ? local : spectateTarget ?? local;
-    if (focus) {
+    const winner = this.victory.active && this.winnerId ? snap.players.find((p) => p.id === this.winnerId) : undefined;
+    if (winner) {
+      this.scopedActive = false;
+      this.camera.targetZoom = this.victory.zoomTarget(this.realClock);
+      this.camera.update(winner.x, winner.y, winner.aimAngle, 0, dt);
+    } else if (focus) {
       const isLocal = focus.id === local?.id;
       const airborne = focus.inPlane || focus.isParachuting;
       const activeSlot = focus.inventory.activeSlot;
@@ -649,6 +671,7 @@ export class GameRenderer {
         if (f.quality.postFx) this.drawBiomeGradeAndVignette(f);
         drawLowHpVignette(f.ctx, f.viewW, f.viewH, f.local, f.renderTime);
         drawOutsideStormGrade(f.ctx, f.viewW, f.viewH, f.snap.storm, f.local?.alive ? f.local : f.focus, f.quality.postFx);
+        this.confetti.render(f.ctx);
       }),
       screen('screen-overlays', (f) => {
         renderScreenOverlays(f.ctx, f.viewW, f.viewH, f.mouseX, f.mouseY, this.effects, f.local, this.crosshairInfo(f));
