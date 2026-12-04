@@ -91,6 +91,16 @@ export class Camera {
     ctx.translate(-this.renderX, -this.renderY);
   }
 
+  /** Projects a world point to screen px using the same transform as applyTransform. */
+  worldToScreen(wx: number, wy: number, viewW: number, viewH: number): { x: number; y: number } {
+    const z = this.effectiveZoom;
+    const dx = (wx - this.renderX) * z;
+    const dy = (wy - this.renderY) * z;
+    const c = Math.cos(this.rotation);
+    const s = Math.sin(this.rotation);
+    return { x: viewW / 2 + dx * c - dy * s, y: viewH / 2 + dx * s + dy * c };
+  }
+
   /** Exact inverse of applyTransform. */
   screenToWorld(sx: number, sy: number, viewW: number, viewH: number): { x: number; y: number } {
     const z = this.effectiveZoom;

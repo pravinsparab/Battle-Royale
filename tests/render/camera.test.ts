@@ -100,4 +100,15 @@ describe('Camera', () => {
     cam.update(0, 0, 0, 0, 0.001);
     expect(cam.renderX).toBeLessThan(0);
   });
+
+  it('worldToScreen is the inverse of screenToWorld', () => {
+    const cam = new Camera();
+    cam.snapTo(900, 400);
+    cam.zoom = 1.3;
+    cam.rotation = -0.07;
+    const s = cam.worldToScreen(1000, 520, 800, 600);
+    const w = cam.screenToWorld(s.x, s.y, 800, 600);
+    expect(w.x).toBeCloseTo(1000, 6);
+    expect(w.y).toBeCloseTo(520, 6);
+  });
 });

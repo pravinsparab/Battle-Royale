@@ -12,10 +12,12 @@ import {
   WEAPON_SPECS,
   type GunId,
   type VestLevel,
+  type WeaponSpec,
 } from '../sim/constants';
 import type { BushCircle, ImpactMaterial, Projectile, SimEvent } from '../sim/types';
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
 import { getHandPose, heldKindForSlot, muzzleOffset, type HandPose } from './handPoses';
+import { crosshairGapPx } from './indicators';
 import { drawHeldItemInHands, renderLootToken } from './itemIcons';
 import { PALETTE } from './palette';
 import { ParticlePool, SHAPE_CIRCLE, SHAPE_RECT } from './particlePool';
@@ -1147,6 +1149,7 @@ export function renderScreenOverlays(
   mouseScreenY: number,
   effects: EffectsPool,
   viewer: SnapshotPlayer | undefined,
+  crosshair?: CrosshairInfo,
 ): void {
   // Damage direction vignette arc
   if (effects.damageArcTimer > 0) {
@@ -1166,18 +1169,7 @@ export function renderScreenOverlays(
   if (viewer && viewer.alive && !viewer.inPlane) {
     ctx.save();
     ctx.translate(mouseScreenX, mouseScreenY);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-10, 0);
-    ctx.lineTo(-4, 0);
-    ctx.moveTo(4, 0);
-    ctx.lineTo(10, 0);
-    ctx.moveTo(0, -10);
-    ctx.lineTo(0, -4);
-    ctx.moveTo(0, 4);
-    ctx.lineTo(0, 10);
-    ctx.stroke();
+    drawCrosshair(ctx, crosshair);
 
     if (effects.hitmarkerTimer > 0) {
       ctx.strokeStyle = effects.hitmarkerColor;
@@ -1195,6 +1187,59 @@ export function renderScreenOverlays(
     }
     ctx.restore();
   }
+}
+
+export interface CrosshairInfo {
+  spec: WeaponSpec | null;
+  moving: boolean;
+  recoil01: number;
+  distPx: number;
+  scoped: boolean;
+}
+
+const CROSSHAIR_TICK = 6;
+
+function drawCrosshair(ctx: CanvasRenderingContext2D, info: CrosshairInfo | undefined): void {
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+  ctx.lineWidth = 2;
+  if (info && !info.spec) {
+    // Fists: a dot
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+  if (info?.scoped) {
+    // Sniper scope reticle: circle, centre dot, 4 long hairlines
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 26, 0, Math.PI * 2);
+    ctx.moveTo(-60, 0);
+    ctx.lineTo(-8, 0);
+    ctx.moveTo(8, 0);
+    ctx.lineTo(60, 0);
+    ctx.moveTo(0, -60);
+    ctx.lineTo(0, -8);
+    ctx.moveTo(0, 8);
+    ctx.lineTo(0, 60);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+  const gap = info?.spec ? crosshairGapPx(info.spec, info.moving, info.recoil01, info.distPx) : 4;
+  ctx.beginPath();
+  ctx.moveTo(-gap - CROSSHAIR_TICK, 0);
+  ctx.lineTo(-gap, 0);
+  ctx.moveTo(gap, 0);
+  ctx.lineTo(gap + CROSSHAIR_TICK, 0);
+  ctx.moveTo(0, -gap - CROSSHAIR_TICK);
+  ctx.lineTo(0, -gap);
+  ctx.moveTo(0, gap);
+  ctx.lineTo(0, gap + CROSSHAIR_TICK);
+  ctx.stroke();
 }
 
 function hashString(str: string): number {

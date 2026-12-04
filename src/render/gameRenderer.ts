@@ -1,5 +1,6 @@
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
-import { getVisionRange } from '../sim/constants';
+import { getVisionRange, WEAPON_SPECS, BASE_MOVE_SPEED } from '../sim/constants';
+import { drawChevron, edgeIndicator } from './indicators';
 import type { MapData, SimEvent, StormState } from '../sim/types';
 import { outsideStormAmount, stormEdgePoints, stormSegmentsFor } from './stormFx';
 import { Camera } from './camera';
@@ -8,6 +9,7 @@ import { CHUNK_SIZE, WorldChunkCache } from './chunkCache';
 import { TransientDecals } from './decals';
 import { drawDebugOverlay } from './debugOverlay';
 import { FloatingTextPool } from './floatingText';
+import type { CrosshairInfo } from './entityRenderer';
 import {
   EffectsPool,
   isHiddenFromViewer,
@@ -20,7 +22,7 @@ import {
 import { MinimapRenderer } from './minimapRenderer';
 import { BIOME_PALETTES } from './palette';
 import { SHAPE_RECT } from './particlePool';
-import { PlayerAnimator } from './playerAnimator';
+import { PlayerAnimator, RECOIL_KICK } from './playerAnimator';
 import { FrameStats, RenderPipeline, type RenderFrame, type RenderLayer } from './pipeline';
 import { QUALITY_PRESETS, QualityGovernor, isDuskMatch, type GraphicsQuality } from './quality';
 import { SpriteCache, defaultCanvasFactory, type CanvasFactory } from './spriteCache';
@@ -59,6 +61,11 @@ export interface MatchRenderResult {
 
 /** Extra world margin culled around the viewport. */
 const VIEW_PAD = 80;
+const HEARING_RANGE = 1400;
+const HEARD_SHOT_TTL = 1.5;
+const MAX_HEARD_SHOTS = 24;
+const INDICATOR_MARGIN = 40;
+const STORM_CHEVRON_RING = 90;
 const ROTATION_MARGIN = 60;
 const FLIGHT_ZOOM = 0.6;
 const SCOPE_ZOOM = 1.15;
@@ -148,6 +155,9 @@ export class GameRenderer {
   private dusk = false;
   private ambientAcc = 0;
   private localAim = 0;
+  private scopedActive = false;
+  /** Recent non-local gunshots within earshot, for off-screen indicators. */
+  readonly heardShots: { x: number; y: number; t: number }[] = [];
 
   constructor(ctx: CanvasRenderingContext2D, settings: RenderSettings, factory: CanvasFactory = defaultCanvasFactory) {
     this.ctx = ctx;
@@ -342,6 +352,7 @@ export class GameRenderer {
     this.canopyFade = new Float32Array(this.groundDetail.canopies.length);
     this.leafTimers.clear();
     this.wakeTimers.clear();
+    this.heardShots.length = 0;
     this.key = `${map.seed}_${map.mapId}`;
     this.camera.snapTo(map.flightPath.planeX, map.flightPath.planeY);
     this.camera.zoom = this.camera.targetZoom = FLIGHT_ZOOM;
@@ -386,7 +397,12 @@ export class GameRenderer {
     this.animator.ingestEvents(events, this.renderTime);
     const camera = this.camera;
     for (const ev of events) {
-      if (ev.type === 'SHOT_FIRED' && ev.ownerId === localId) {
+      if (ev.type === 'SHOT_FIRED' && ev.ownerId !== localId) {
+        if (Math.hypot(ev.x - camera.x, ev.y - camera.y) <= HEARING_RANGE) {
+          this.heardShots.push({ x: ev.x, y: ev.y, t: this.renderTime });
+          if (this.heardShots.length > MAX_HEARD_SHOTS) this.heardShots.shift();
+        }
+      } else if (ev.type === 'SHOT_FIRED') {
         if (ev.weaponId === 'sniper' || ev.weaponId === 'shotgun') camera.addKick(ev.angle, 0.28);
         else if (ev.weaponId !== 'fists') camera.addKick(ev.angle, 0.1);
       } else if (ev.type === 'EXPLOSION') {
@@ -438,6 +454,7 @@ export class GameRenderer {
       const activeSlot = focus.inventory.activeSlot;
       const activeGun = activeSlot === 0 || activeSlot === 1 ? focus.inventory.guns[activeSlot]?.id : undefined;
       const scoped = isLocal && input.scoped && !airborne && activeGun === 'sniper';
+      this.scopedActive = scoped;
       this.camera.targetZoom = airborne ? FLIGHT_ZOOM : scoped ? SCOPE_ZOOM : 1;
       const lookOffset = !isLocal || focus.inPlane ? 0 : scoped ? SCOPE_LOOK_AHEAD : DEFAULT_LOOK_AHEAD;
       this.camera.update(focus.x, focus.y, isLocal ? input.aimAngle : focus.aimAngle, lookOffset, dt);
@@ -492,6 +509,48 @@ export class GameRenderer {
     this.pipeline.render(frame, (c) => this.camera.applyTransform(c, viewW, viewH));
 
     return { local, spectateTarget, focus };
+  }
+
+  private crosshairInfo(f: RenderFrame): CrosshairInfo | undefined {
+    const local = f.local;
+    if (!local) return undefined;
+    const slot = local.inventory.activeSlot;
+    const gunId = slot === 0 || slot === 1 ? local.inventory.guns[slot]?.id : undefined;
+    const anim = this.animator.get(local.id);
+    const spec = gunId ? WEAPON_SPECS[gunId] : null;
+    const kick = gunId ? RECOIL_KICK[gunId] : 0;
+    const p = this.camera.worldToScreen(local.x, local.y, f.viewW, f.viewH);
+    return {
+      spec,
+      moving: (anim?.speed ?? 0) > BASE_MOVE_SPEED * 0.1,
+      recoil01: kick > 0 ? Math.min(1, (anim?.recoil ?? 0) / kick) : 0,
+      distPx: Math.hypot(f.mouseX - p.x, f.mouseY - p.y),
+      scoped: this.scopedActive,
+    };
+  }
+
+  private drawOffscreenIndicators(f: RenderFrame): void {
+    const now = this.renderTime;
+    while (this.heardShots.length && now - this.heardShots[0].t > HEARD_SHOT_TTL) this.heardShots.shift();
+    const viewer = f.local?.alive ? f.local : undefined;
+    if (!viewer) return;
+    for (const h of this.heardShots) {
+      const s = this.camera.worldToScreen(h.x, h.y, f.viewW, f.viewH);
+      const ind = edgeIndicator(s.x, s.y, f.viewW, f.viewH, INDICATOR_MARGIN);
+      if (ind) drawChevron(f.ctx, ind.x, ind.y, ind.angle, '#f59e0b', 1 - (now - h.t) / HEARD_SHOT_TTL);
+    }
+    const storm = f.snap.storm;
+    if (storm.activeR > 0 && outsideStormAmount(viewer, storm) > 0) {
+      const s = this.camera.worldToScreen(storm.nextX, storm.nextY, f.viewW, f.viewH);
+      // Safe-zone centre may be on-screen: then point from a ring around the view centre instead.
+      const angle = Math.atan2(s.y - f.viewH / 2, s.x - f.viewW / 2);
+      const ind = edgeIndicator(s.x, s.y, f.viewW, f.viewH, INDICATOR_MARGIN) ?? {
+        x: f.viewW / 2 + Math.cos(angle) * STORM_CHEVRON_RING,
+        y: f.viewH / 2 + Math.sin(angle) * STORM_CHEVRON_RING,
+        angle,
+      };
+      drawChevron(f.ctx, ind.x, ind.y, ind.angle, '#a855f7', 0.9);
+    }
   }
 
   private dustColor(): string {
@@ -591,9 +650,10 @@ export class GameRenderer {
         drawLowHpVignette(f.ctx, f.viewW, f.viewH, f.local, f.renderTime);
         drawOutsideStormGrade(f.ctx, f.viewW, f.viewH, f.snap.storm, f.local?.alive ? f.local : f.focus, f.quality.postFx);
       }),
-      screen('screen-overlays', (f) =>
-        renderScreenOverlays(f.ctx, f.viewW, f.viewH, f.mouseX, f.mouseY, this.effects, f.local),
-      ),
+      screen('screen-overlays', (f) => {
+        renderScreenOverlays(f.ctx, f.viewW, f.viewH, f.mouseX, f.mouseY, this.effects, f.local, this.crosshairInfo(f));
+        this.drawOffscreenIndicators(f);
+      }),
       screen('minimap', (f) => this.minimap.render(f.ctx, f.map, f.snap, f.focus)),
       screen(
         'debug',

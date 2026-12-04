@@ -121,6 +121,19 @@ describe('lowHpVignetteAlpha', () => {
     expect(r.hitStopRemaining).toBe(0);
   });
 
+  it('records non-local shots within 1400 u as heard shots, cleared on reset', () => {
+    const r = makeRenderer();
+    r.resetForMatch(makeMap(3, 'river'));
+    const cx = r.camera.x;
+    const cy = r.camera.y;
+    const shot = (ownerId: string, dx: number) =>
+      ({ type: 'SHOT_FIRED', x: cx + dx, y: cy, angle: 0, weaponId: 'ar', ownerId }) as never;
+    r.ingestEvents([shot('enemy', 900), shot('me', 100), shot('far', 1500)], 'me');
+    expect(r.heardShots.map((h) => h.x)).toEqual([cx + 900]);
+    r.resetForMatch(makeMap(4, 'river'));
+    expect(r.heardShots).toHaveLength(0);
+  });
+
   it('suppresses damage numbers when the setting is off', () => {
     const r = makeRenderer();
     r.setSettings({ quality: 'high', autoQuality: false, showDamageNumbers: false });
