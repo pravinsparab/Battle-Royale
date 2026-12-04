@@ -2,7 +2,7 @@
 
 A 100% **frontend-only**, 2D top-down Minimalist `.io` Battle Royale web game supporting **Offline Solo (vs. 24 AI bots)** and **Serverless WebRTC Peer-to-Peer Multiplayer** via Trystero.
 
-> **Status:** Design & Architecture Documentation Complete (Pre-Implementation Blueprint)
+> **Status:** Implemented and playable. The graphics & player overhaul (G0–G4, [doc 09](docs/09-graphics-and-player-overhaul-plan.md)) is implemented on branch `feat/graphics-overhaul`.
 
 ---
 

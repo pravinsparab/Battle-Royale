@@ -2,6 +2,8 @@
 
 > **Parent Index:** [README.md](../README.md) | **Prev:** [08-visual-style-hud-and-audio.md](08-visual-style-hud-and-audio.md)
 
+> **Status:** Implemented — G0–G4 (all phases). Implementation plan: [`docs/superpowers/plans/2026-12-04-graphics-player-overhaul.md`](superpowers/plans/2026-12-04-graphics-player-overhaul.md). Automated: 162 tests green, production build green. Headless Chrome smoke (GPU, 1280×800): 60 FPS on High, 56 FPS on Low, no runtime errors. Manual visual and P2P checks are still pending.
+
 ## 0. Where the visuals stand today
 
 The game is fully playable and already has a clean, readable vector look. A review of `src/render/` found these gaps:
@@ -23,7 +25,7 @@ The game is fully playable and already has a clean, readable vector look. A revi
 
 ---
 
-## Phase G0 — Rendering foundation (do first)
+## Phase G0 — Rendering foundation (do first) — ✅ implemented
 
 Goal: headroom for everything else, so 60 FPS holds with 25 players plus heavy effects on mid-range laptops.
 
@@ -38,7 +40,7 @@ Goal: headroom for everything else, so 60 FPS holds with 25 players plus heavy e
 
 ---
 
-## Phase G1 — Player character overhaul (headline item)
+## Phase G1 — Player character overhaul (headline item) — ✅ implemented
 
 Goal: the player should feel alive, weighty and readable at a glance. All of this is driven by render-side state derived from snapshots plus `SimEvent`s, with no netcode changes.
 
@@ -84,7 +86,7 @@ Keep a `Map<playerId, AnimState>` on the client:
 
 ---
 
-## Phase G2 — Combat effects & juice
+## Phase G2 — Combat effects & juice — ✅ implemented
 
 - **Impact sparks:** bullets hitting walls/rocks/crates spawn material-specific particles (grey chips, wood splinters, metal sparks). Needs a new `SimEvent` `PROJECTILE_IMPACT {x,y,material}` — the only sim-side change in this plan, and an additive event, so it's safe for P2P.
 - **Bullet trails:** additive glow core, and per-weapon colour/length (sniper gets a long thin white tracer that lingers 0.15 s).
@@ -97,7 +99,7 @@ Keep a `Map<playerId, AnimState>` on the client:
 
 ---
 
-## Phase G3 — World, environment & atmosphere
+## Phase G3 — World, environment & atmosphere — ✅ implemented
 
 - **Ground detail decals** (baked into G0 chunks, seeded from the map seed so all peers match): grass tufts and flowers (river/plantation), cracks and pebbles (desert), sand ripples on beaches, dirt paths connecting POIs.
 - **POI floors:** concrete pads, painted lines and roads under building clusters so towns read as places, not just labels.
@@ -113,7 +115,7 @@ Keep a `Map<playerId, AnimState>` on the client:
 
 ---
 
-## Phase G4 — Camera, HUD & UI polish
+## Phase G4 — Camera, HUD & UI polish — ✅ implemented
 
 - **Dynamic zoom:** zoom out during flight/parachute (smooth 0.6×→1×), slight zoom-in while scoped with the sniper (aim-down-sights look-ahead grows to ~180 px), and zoom out briefly on big explosions.
 - **Rotational shake** component plus directional kick (shake biased opposite to the firing direction).
