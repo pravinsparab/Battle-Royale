@@ -1,0 +1,272 @@
+import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
+import { getVisionRange } from '../sim/constants';
+import type { MapData, SimEvent } from '../sim/types';
+import { Camera } from './camera';
+import { CHUNK_SIZE, WorldChunkCache } from './chunkCache';
+import { drawDebugOverlay } from './debugOverlay';
+import { EffectsPool, renderPlayersAndCombat, renderPropsAndLoot, renderScreenOverlays } from './entityRenderer';
+import { MinimapRenderer } from './minimapRenderer';
+import { FrameStats, RenderPipeline, type RenderFrame, type RenderLayer } from './pipeline';
+import { QUALITY_PRESETS, QualityGovernor, type GraphicsQuality } from './quality';
+import { defaultCanvasFactory, type CanvasFactory } from './spriteCache';
+import {
+  drawStaticWorld,
+  renderStealthBushes,
+  renderStormOverlay,
+  renderVisionOverlay,
+  renderWallsAndRocks,
+  renderWaterAnimation,
+} from './worldRenderer';
+
+export interface RenderSettings {
+  quality: GraphicsQuality;
+  autoQuality: boolean;
+  showDamageNumbers: boolean;
+}
+
+export interface MatchRenderInput {
+  localId: string;
+  spectateIndex: number;
+  aimAngle: number;
+  mouseX: number;
+  mouseY: number;
+  scoped: boolean;
+  dt: number;
+  frameMs: number;
+}
+
+export interface MatchRenderResult {
+  local?: SnapshotPlayer;
+  spectateTarget?: SnapshotPlayer;
+  focus?: SnapshotPlayer;
+}
+
+/** Extra world margin culled around the viewport. */
+const VIEW_PAD = 80;
+/** Bake-time cull margin so shadows/labels straddling a chunk edge are not dropped. */
+const CHUNK_BAKE_PAD = 32;
+const MAX_CHUNK_SCALE = 1.5;
+const DEFAULT_VISION = 240;
+
+const noop = (): void => {};
+
+/** Owns all per-match render state (camera, effects, caches) and draws a frame through the layer pipeline. */
+export class GameRenderer {
+  readonly camera = new Camera();
+  readonly effects = new EffectsPool();
+
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly minimap = new MinimapRenderer();
+  private readonly chunkCache: WorldChunkCache;
+  private readonly stats = new FrameStats();
+  private readonly pipeline: RenderPipeline;
+  private currentSettings: RenderSettings;
+  private governor: QualityGovernor;
+  private map: MapData | null = null;
+  private key = '';
+  private smoothVisionRadius = DEFAULT_VISION;
+  private renderTime = 0;
+  private debug = false;
+
+  constructor(ctx: CanvasRenderingContext2D, settings: RenderSettings, factory: CanvasFactory = defaultCanvasFactory) {
+    this.ctx = ctx;
+    this.currentSettings = { ...settings };
+    this.governor = new QualityGovernor(settings.quality, settings.autoQuality);
+    this.effects.particles.setCapacity(QUALITY_PRESETS[settings.quality].maxParticles);
+    this.chunkCache = new WorldChunkCache(factory, (cctx, wl, wt) => {
+      if (!this.map) return;
+      drawStaticWorld(
+        cctx,
+        this.map,
+        wl - CHUNK_BAKE_PAD,
+        wt - CHUNK_BAKE_PAD,
+        wl + CHUNK_SIZE + CHUNK_BAKE_PAD,
+        wt + CHUNK_SIZE + CHUNK_BAKE_PAD,
+      );
+    });
+    this.pipeline = new RenderPipeline(this.buildLayers());
+  }
+
+  get settings(): Readonly<RenderSettings> {
+    return this.currentSettings;
+  }
+
+  get matchKey(): string {
+    return this.key;
+  }
+
+  get viewW(): number {
+    return typeof window !== 'undefined' ? window.innerWidth : 0;
+  }
+
+  get viewH(): number {
+    return typeof window !== 'undefined' ? window.innerHeight : 0;
+  }
+
+  layerIds(): string[] {
+    return this.pipeline.layerIds();
+  }
+
+  setSettings(s: RenderSettings): void {
+    this.currentSettings = { ...s };
+    this.governor = new QualityGovernor(s.quality, s.autoQuality);
+    this.effects.particles.setCapacity(QUALITY_PRESETS[s.quality].maxParticles);
+  }
+
+  resetForMatch(map: MapData): void {
+    this.map = map;
+    this.key = `${map.seed}_${map.mapId}`;
+    this.camera.snapTo(map.flightPath.planeX, map.flightPath.planeY);
+    this.effects.particles.clear();
+    this.effects.rings = [];
+    this.smoothVisionRadius = DEFAULT_VISION;
+  }
+
+  ingestEvents(events: SimEvent[], localId: string): void {
+    this.effects.ingestEvents(events, localId);
+    const camera = this.camera;
+    for (const ev of events) {
+      if (ev.type === 'SHOT_FIRED' && ev.ownerId === localId) {
+        if (ev.weaponId === 'sniper' || ev.weaponId === 'shotgun') camera.addTrauma(0.28);
+        else if (ev.weaponId !== 'fists') camera.addTrauma(0.1);
+      } else if (ev.type === 'EXPLOSION') {
+        const d = Math.hypot(ev.x - camera.x, ev.y - camera.y);
+        if (d < 650) camera.addTrauma(0.55 * (1 - d / 650));
+      } else if (ev.type === 'DAMAGE_TAKEN' && ev.victimId === localId) {
+        camera.addTrauma(Math.min(0.45, ev.amount / 80));
+      }
+    }
+  }
+
+  screenToWorld(sx: number, sy: number): { x: number; y: number } {
+    return { x: this.camera.x - this.viewW / 2 + sx, y: this.camera.y - this.viewH / 2 + sy };
+  }
+
+  toggleDebug(): void {
+    this.debug = !this.debug;
+  }
+
+  renderMatch(snap: WorldSnapshot, input: MatchRenderInput): MatchRenderResult {
+    const map = this.map;
+    if (!map) return {};
+
+    this.stats.record(input.frameMs);
+    const prevQuality = this.governor.quality;
+    const quality = this.governor.recordFrame(input.frameMs);
+    if (quality !== prevQuality) this.effects.particles.setCapacity(QUALITY_PRESETS[quality].maxParticles);
+
+    const dt = input.dt;
+    const local = snap.players.find((p) => p.id === input.localId);
+    const aliveOthers = snap.players.filter((p) => p.alive && p.id !== local?.id);
+    let spectateTarget: SnapshotPlayer | undefined;
+    if (local && !local.alive && aliveOthers.length > 0) {
+      const n = aliveOthers.length;
+      spectateTarget = aliveOthers[((input.spectateIndex % n) + n) % n];
+    }
+
+    const focus = local?.alive ? local : spectateTarget ?? local;
+    if (focus) {
+      const isLocal = focus.id === local?.id;
+      const lookOffset = isLocal && !focus.inPlane ? 45 : 0;
+      this.camera.update(focus.x, focus.y, isLocal ? input.aimAngle : focus.aimAngle, lookOffset, dt);
+    }
+
+    const targetVision = focus ? getVisionRange(focus.inventory, focus.inPlane || focus.isParachuting) : DEFAULT_VISION;
+    this.smoothVisionRadius += (targetVision - this.smoothVisionRadius) * (1 - Math.exp(-10 * dt));
+    this.renderTime += dt;
+
+    this.effects.update(dt);
+
+    const viewW = this.viewW;
+    const viewH = this.viewH;
+    const camX = this.camera.renderX;
+    const camY = this.camera.renderY;
+
+    const ctx = this.ctx;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    const frame: RenderFrame = {
+      ctx,
+      snap,
+      map,
+      focus,
+      local,
+      viewW,
+      viewH,
+      left: camX - viewW / 2 - VIEW_PAD,
+      top: camY - viewH / 2 - VIEW_PAD,
+      right: camX + viewW / 2 + VIEW_PAD,
+      bottom: camY + viewH / 2 + VIEW_PAD,
+      dt,
+      renderTime: this.renderTime,
+      quality: QUALITY_PRESETS[quality],
+      visionRadius: this.smoothVisionRadius,
+      mouseX: input.mouseX,
+      mouseY: input.mouseY,
+    };
+    this.pipeline.render(frame, (c) => c.translate(viewW / 2 - camX, viewH / 2 - camY));
+
+    return { local, spectateTarget, focus };
+  }
+
+  private drawWorldStatic(f: RenderFrame): void {
+    if (f.quality.chunkCache) {
+      const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+      this.chunkCache.setContext(this.key, Math.min(dpr, MAX_CHUNK_SCALE));
+      this.chunkCache.draw(f.ctx, f.left, f.top, f.right, f.bottom);
+    } else {
+      drawStaticWorld(f.ctx, f.map, f.left, f.top, f.right, f.bottom);
+    }
+  }
+
+  private buildLayers(): RenderLayer[] {
+    const world = (id: string, draw: (f: RenderFrame) => void): RenderLayer => ({ id, space: 'world', draw });
+    const screen = (id: string, draw: (f: RenderFrame) => void, enabled?: () => boolean): RenderLayer => ({
+      id,
+      space: 'screen',
+      enabled,
+      draw: (f) => {
+        f.ctx.save();
+        try {
+          draw(f);
+        } finally {
+          f.ctx.restore();
+        }
+      },
+    });
+
+    return [
+      world('world-static', (f) => this.drawWorldStatic(f)),
+      world('water-anim', (f) => renderWaterAnimation(f.ctx, f.map, f.left, f.top, f.right, f.bottom, f.snap.elapsed)),
+      world('decals', noop),
+      world('loot-props', (f) => renderPropsAndLoot(f.ctx, f.snap, f.left, f.top, f.right, f.bottom)),
+      world('walls-rocks', (f) => renderWallsAndRocks(f.ctx, f.map, f.left, f.top, f.right, f.bottom)),
+      world('players-combat', (f) => renderPlayersAndCombat(f.ctx, f.snap, f.focus, f.map.bushes, f.visionRadius)),
+      world('effects', (f) => this.effects.render(f.ctx)),
+      world('bushes', (f) =>
+        renderStealthBushes(f.ctx, f.map, f.focus, f.snap.players, f.left, f.top, f.right, f.bottom),
+      ),
+      world('canopies', noop),
+      world('vision', (f) => renderVisionOverlay(f.ctx, f.focus, f.visionRadius)),
+      world('storm', (f) => renderStormOverlay(f.ctx, f.snap)),
+      world('ambient', noop),
+      screen('post-fx', noop),
+      screen('screen-overlays', (f) =>
+        renderScreenOverlays(f.ctx, f.viewW, f.viewH, f.mouseX, f.mouseY, this.effects, f.local),
+      ),
+      screen('minimap', (f) => this.minimap.render(f.ctx, f.map, f.snap, f.focus)),
+      screen(
+        'debug',
+        (f) =>
+          drawDebugOverlay(f.ctx, this.stats, {
+            particles: this.effects.particles.count,
+            chunkHits: this.chunkCache.hits,
+            chunkMisses: this.chunkCache.misses,
+            quality: this.governor.quality,
+          }),
+        () => this.debug,
+      ),
+    ];
+  }
+}

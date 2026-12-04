@@ -2,25 +2,10 @@ import './styles.css';
 import { SynthAudio } from './audio/synthAudio';
 import { LocalTransport } from './net/localTransport';
 import { SnapshotInterpolator } from './net/predictor';
-import { type GameTransport, type SnapshotPlayer, type WorldSnapshot } from './net/transport';
+import { type GameTransport } from './net/transport';
 import { TrysteroTransport } from './net/trysteroTransport';
-import { Camera } from './render/camera';
-import {
-  EffectsPool,
-  renderPlayersAndCombat,
-  renderPropsAndLoot,
-  renderScreenOverlays,
-} from './render/entityRenderer';
-import { MinimapRenderer } from './render/minimapRenderer';
-import {
-  renderStealthBushes,
-  renderStormOverlay,
-  renderVisionOverlay,
-  renderWallsAndRocks,
-  drawStaticWorld,
-  renderWaterAnimation,
-} from './render/worldRenderer';
-import { getVisionRange, MAP_CONFIGS, type MapId, type MapSelectionId } from './sim/constants';
+import { GameRenderer, type RenderSettings } from './render/gameRenderer';
+import { MAP_CONFIGS, type MapId, type MapSelectionId } from './sim/constants';
 import { generateWorld } from './sim/mapGen';
 import type { MapData, PlayerInput, SimEvent } from './sim/types';
 import { HudUI } from './ui/hud';
@@ -36,9 +21,11 @@ let profile = loadProfile();
 const audio = new SynthAudio();
 audio.setMuted(profile.muted);
 
-const camera = new Camera();
-const effects = new EffectsPool();
-const minimap = new MinimapRenderer();
+function renderSettings(p: PlayerProfile): RenderSettings {
+  return { quality: p.graphicsQuality, autoQuality: true, showDamageNumbers: p.showDamageNumbers };
+}
+
+const renderer = new GameRenderer(ctx, renderSettings(profile));
 
 let transport: GameTransport | null = null;
 let interpolator: SnapshotInterpolator | null = null;
@@ -46,7 +33,6 @@ let activeMap: MapData | null = null;
 let disconnectReason: string | null = null;
 let matchStatsRecorded = false;
 let spectateIndex = 0;
-let smoothVisionRadius = 240;
 
 // Input tracking
 const keys = new Set<string>();
@@ -69,6 +55,7 @@ const lobby = new LobbyUI(lobbyRoot, profile, {
   onToggleMute: (muted) => audio.setMuted(muted),
   onSettingsChange: (p) => {
     profile = p;
+    renderer.setSettings(renderSettings(p));
   },
 });
 
@@ -101,8 +88,6 @@ function startSoloMatch(p: PlayerProfile): void {
   profile = p;
   disconnectReason = null;
   matchStatsRecorded = false;
-  effects.particles.clear();
-  effects.rings = [];
   hud.reset();
 
   const localId = `human_${Math.random().toString(36).slice(2, 7)}`;
@@ -113,7 +98,7 @@ function startSoloMatch(p: PlayerProfile): void {
     {
       onMatchStart: (seed, chosenMapId) => {
         activeMap = generateWorld(seed, chosenMapId).map;
-        camera.snapTo(activeMap.flightPath.planeX, activeMap.flightPath.planeY);
+        renderer.resetForMatch(activeMap);
         lobby.hide();
         hud.show();
       },
@@ -130,8 +115,6 @@ function startP2PRoom(code: string, isHost: boolean, p: PlayerProfile): void {
   profile = p;
   disconnectReason = null;
   matchStatsRecorded = false;
-  effects.particles.clear();
-  effects.rings = [];
   hud.reset();
 
   const mapId = resolveMapId(p.mapPreference);
@@ -144,7 +127,7 @@ function startP2PRoom(code: string, isHost: boolean, p: PlayerProfile): void {
       onLobbyPeers: (peers, hostId) => lobby.setRoomPeers(code, isHost, peers, hostId),
       onMatchStart: (seed, chosenMapId) => {
         activeMap = generateWorld(seed, chosenMapId).map;
-        camera.snapTo(activeMap.flightPath.planeX, activeMap.flightPath.planeY);
+        renderer.resetForMatch(activeMap);
         lobby.hide();
         hud.show();
       },
@@ -176,21 +159,9 @@ function teardownTransport(): void {
 function handleSimEvents(events: SimEvent[]): void {
   if (!transport) return;
   const localId = transport.localPlayerId;
-  effects.ingestEvents(events, localId);
+  renderer.ingestEvents(events, localId);
   hud.ingestEvents(events);
-  audio.playEvents(events, camera.x, camera.y, localId);
-
-  for (const ev of events) {
-    if (ev.type === 'SHOT_FIRED' && ev.ownerId === localId) {
-      if (ev.weaponId === 'sniper' || ev.weaponId === 'shotgun') camera.addTrauma(0.28);
-      else if (ev.weaponId !== 'fists') camera.addTrauma(0.1);
-    } else if (ev.type === 'EXPLOSION') {
-      const d = Math.hypot(ev.x - camera.x, ev.y - camera.y);
-      if (d < 650) camera.addTrauma(0.55 * (1 - d / 650));
-    } else if (ev.type === 'DAMAGE_TAKEN' && ev.victimId === localId) {
-      camera.addTrauma(Math.min(0.45, ev.amount / 80));
-    }
-  }
+  audio.playEvents(events, renderer.camera.x, renderer.camera.y, localId);
 }
 
 // Input listeners
@@ -207,6 +178,10 @@ window.addEventListener('keydown', (e) => {
   if (code === 'KeyE' || code === 'KeyF') pendingInteract = true;
   if (code === 'KeyH' || e.key === '?') hud.toggleHelp();
   if (code === 'Escape') hud.closeHelp();
+  if (code === 'F3') {
+    e.preventDefault();
+    renderer.toggleDebug();
+  }
   if (code >= 'Digit1' && code <= 'Digit8') {
     pendingSlot = Number(code.slice(5)) - 1;
   }
@@ -249,7 +224,8 @@ resizeCanvas();
 let lastFrameTime = performance.now();
 
 function frame(now: number): void {
-  const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+  const frameMs = now - lastFrameTime;
+  const dt = Math.min(0.05, frameMs / 1000);
   lastFrameTime = now;
 
   if (transport && interpolator && activeMap) {
@@ -260,13 +236,8 @@ function frame(now: number): void {
     const moveX = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
     const moveY = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
 
-    const viewW = window.innerWidth;
-    const viewH = window.innerHeight;
-    const worldMouseX = camera.x - viewW / 2 + mouseScreenX;
-    const worldMouseY = camera.y - viewH / 2 + mouseScreenY;
-    const aimAngle = localPlayer
-      ? Math.atan2(worldMouseY - localPlayer.y, worldMouseX - localPlayer.x)
-      : 0;
+    const worldMouse = renderer.screenToWorld(mouseScreenX, mouseScreenY);
+    const aimAngle = localPlayer ? Math.atan2(worldMouse.y - localPlayer.y, worldMouse.x - localPlayer.x) : 0;
 
     const input: PlayerInput = {
       seq: ++inputSeq,
@@ -292,7 +263,23 @@ function frame(now: number): void {
 
     const latestSnap = interpolator.getRenderSnapshot(now);
     if (latestSnap) {
-      renderFrame(latestSnap, dt, aimAngle);
+      const { local, spectateTarget } = renderer.renderMatch(latestSnap, {
+        localId: transport.localPlayerId,
+        spectateIndex,
+        aimAngle,
+        mouseX: mouseScreenX,
+        mouseY: mouseScreenY,
+        scoped: false,
+        dt,
+        frameMs,
+      });
+      hud.update(latestSnap, local, spectateTarget, disconnectReason);
+
+      if (latestSnap.phase === 'MATCH_OVER' && local && !matchStatsRecorded) {
+        matchStatsRecorded = true;
+        const finalPlacement = local.alive ? 1 : local.placement;
+        profile = recordMatchResult(profile, finalPlacement, local.kills);
+      }
     }
   } else {
     // Idle background behind lobby
@@ -301,69 +288,6 @@ function frame(now: number): void {
   }
 
   requestAnimationFrame(frame);
-}
-
-function renderFrame(snap: WorldSnapshot, dt: number, localAimAngle: number): void {
-  if (!activeMap || !transport) return;
-
-  const localPlayer = snap.players.find((p) => p.id === transport!.localPlayerId);
-  const aliveOthers = snap.players.filter((p) => p.alive && p.id !== localPlayer?.id);
-  let spectateTarget: SnapshotPlayer | undefined;
-
-  if (localPlayer && !localPlayer.alive && aliveOthers.length > 0) {
-    const idx = ((spectateIndex % aliveOthers.length) + aliveOthers.length) % aliveOthers.length;
-    spectateTarget = aliveOthers[idx];
-  }
-
-  const focus = localPlayer?.alive ? localPlayer : spectateTarget ?? localPlayer;
-  if (focus) {
-    const lookOffset = focus.id === localPlayer?.id && !focus.inPlane ? 45 : 0;
-    camera.update(focus.x, focus.y, focus.id === localPlayer?.id ? localAimAngle : focus.aimAngle, lookOffset, dt);
-  }
-
-  const targetVision = focus
-    ? getVisionRange(focus.inventory, focus.inPlane || focus.isParachuting)
-    : 240;
-  smoothVisionRadius += (targetVision - smoothVisionRadius) * (1 - Math.exp(-10 * dt));
-
-  effects.update(dt);
-
-  const viewW = window.innerWidth;
-  const viewH = window.innerHeight;
-  const camX = camera.renderX;
-  const camY = camera.renderY;
-  const left = camX - viewW / 2 - 80;
-  const top = camY - viewH / 2 - 80;
-  const right = camX + viewW / 2 + 80;
-  const bottom = camY + viewH / 2 + 80;
-
-  ctx.fillStyle = '#1e293b';
-  ctx.fillRect(0, 0, viewW, viewH);
-
-  ctx.save();
-  ctx.translate(viewW / 2 - camX, viewH / 2 - camY);
-
-  drawStaticWorld(ctx, activeMap, left, top, right, bottom);
-  renderWaterAnimation(ctx, activeMap, left, top, right, bottom, snap.elapsed);
-  renderPropsAndLoot(ctx, snap, left, top, right, bottom);
-  renderWallsAndRocks(ctx, activeMap, left, top, right, bottom);
-  renderPlayersAndCombat(ctx, snap, focus, activeMap.bushes, smoothVisionRadius);
-  effects.render(ctx);
-  renderStealthBushes(ctx, activeMap, focus, snap.players, left, top, right, bottom);
-  renderVisionOverlay(ctx, focus, smoothVisionRadius);
-  renderStormOverlay(ctx, snap);
-
-  ctx.restore();
-
-  renderScreenOverlays(ctx, viewW, viewH, mouseScreenX, mouseScreenY, effects, localPlayer);
-  minimap.render(ctx, activeMap, snap, focus);
-  hud.update(snap, localPlayer, spectateTarget, disconnectReason);
-
-  if (snap.phase === 'MATCH_OVER' && localPlayer && !matchStatsRecorded) {
-    matchStatsRecorded = true;
-    const finalPlacement = localPlayer.alive ? 1 : localPlayer.placement;
-    profile = recordMatchResult(profile, finalPlacement, localPlayer.kills);
-  }
 }
 
 requestAnimationFrame(frame);
