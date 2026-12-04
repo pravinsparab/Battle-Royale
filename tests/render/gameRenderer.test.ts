@@ -5,7 +5,7 @@ import type { MapData } from '../../src/sim/types';
 
 function stubCtx(): CanvasRenderingContext2D {
   return new Proxy({} as Record<string, unknown>, {
-    get: () => () => {},
+    get: (_t, k) => (typeof k === 'string' && k.startsWith('create') && k.endsWith('Gradient') ? () => ({ addColorStop() {} }) : () => {}),
     set: () => true,
   }) as unknown as CanvasRenderingContext2D;
 }

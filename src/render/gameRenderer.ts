@@ -19,9 +19,10 @@ import {
 } from './entityRenderer';
 import { MinimapRenderer } from './minimapRenderer';
 import { BIOME_PALETTES } from './palette';
+import { SHAPE_RECT } from './particlePool';
 import { PlayerAnimator } from './playerAnimator';
 import { FrameStats, RenderPipeline, type RenderFrame, type RenderLayer } from './pipeline';
-import { QUALITY_PRESETS, QualityGovernor, type GraphicsQuality } from './quality';
+import { QUALITY_PRESETS, QualityGovernor, isDuskMatch, type GraphicsQuality } from './quality';
 import { SpriteCache, defaultCanvasFactory, type CanvasFactory } from './spriteCache';
 import {
   drawStaticWorld,
@@ -64,8 +65,6 @@ const MAX_CHUNK_SCALE = 1.5;
 const DEFAULT_VISION = 240;
 
 const HIT_STOP_TIME = 0.04;
-
-const noop = (): void => {};
 
 /** Red edge vignette scaling with missing HP; heartbeat pulse below 25 HP. */
 export function lowHpVignetteAlpha(hp: number, t: number): number {
@@ -139,6 +138,9 @@ export class GameRenderer {
   private wakeTimers = new Map<string, number>();
   private readonly sprites: SpriteCache;
   private debug = false;
+  private dusk = false;
+  private ambientAcc = 0;
+  private localAim = 0;
 
   constructor(ctx: CanvasRenderingContext2D, settings: RenderSettings, factory: CanvasFactory = defaultCanvasFactory) {
     this.ctx = ctx;
@@ -193,6 +195,7 @@ export class GameRenderer {
     this.currentSettings = { ...s };
     this.governor = new QualityGovernor(s.quality, s.autoQuality);
     this.effects.particles.setCapacity(QUALITY_PRESETS[s.quality].maxParticles);
+    this.dusk = this.map ? isDuskMatch(this.map.seed, QUALITY_PRESETS[s.quality]) : false;
   }
 
   /** Swim wake: one pale particle behind each fast-moving swimmer every 0.08 s. */
@@ -243,6 +246,69 @@ export class GameRenderer {
     }
   }
 
+  /** Biome ambient motes (dust / leaves / spray) spawned inside the view rect at the palette rate. */
+  private emitAmbient(f: RenderFrame): void {
+    const amb = BIOME_PALETTES[f.map.mapId].ambient;
+    this.ambientAcc = Math.min(this.ambientAcc + amb.perSec * f.dt, 8);
+    const w = f.right - f.left;
+    const h = f.bottom - f.top;
+    while (this.ambientAcc >= 1) {
+      this.ambientAcc -= 1;
+      const x = f.left + Math.random() * w;
+      const y = f.top + Math.random() * h;
+      const drift = (Math.random() * 2 - 1) * 8;
+      if (amb.kind === 'leaf') {
+        this.effects.particles.spawn({
+          x, y, vx: 10 + drift, vy: 6 + Math.random() * 8, size: 2.5, color: amb.color, life: 4,
+          drag: 0.6, shape: SHAPE_RECT, rot: Math.random() * Math.PI * 2, vrot: (Math.random() * 2 - 1) * 3,
+        });
+      } else if (amb.kind === 'spray') {
+        this.effects.particles.spawn({
+          x, y, vx: drift, vy: -6 - Math.random() * 8, size: 1.5 + Math.random(), color: amb.color, life: 4, drag: 0.6,
+        });
+      } else {
+        this.effects.particles.spawn({
+          x, y, vx: 6 + drift, vy: (Math.random() * 2 - 1) * 5, size: 1.5 + Math.random(), color: amb.color, life: 4, drag: 0.6,
+        });
+      }
+    }
+  }
+
+  /** Dusk: dark world wash plus an additive flashlight cone (radius = vision, +-0.6 rad around aim). */
+  private drawDusk(f: RenderFrame): void {
+    const v = f.focus;
+    if (!v || !v.alive || v.inPlane || v.isParachuting) return;
+    const ctx = f.ctx;
+    const aim = v.id === f.local?.id ? this.localAim : v.aimAngle;
+    const r = Math.max(20, f.visionRadius);
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+    ctx.fillRect(f.left, f.top, f.right - f.left, f.bottom - f.top);
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(v.x, v.y, 0, v.x, v.y, r);
+    g.addColorStop(0, 'rgba(254,243,199,0.32)');
+    g.addColorStop(1, 'rgba(254,243,199,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(v.x, v.y);
+    ctx.arc(v.x, v.y, r, aim - 0.6, aim + 0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawBiomeGradeAndVignette(f: RenderFrame): void {
+    const ctx = f.ctx;
+    ctx.fillStyle = BIOME_PALETTES[f.map.mapId].grade;
+    ctx.fillRect(0, 0, f.viewW, f.viewH);
+    const r = Math.hypot(f.viewW, f.viewH) / 2;
+    const g = ctx.createRadialGradient(f.viewW / 2, f.viewH / 2, r * 0.55, f.viewW / 2, f.viewH / 2, r);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,0.35)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, f.viewW, f.viewH);
+  }
+
   /** One leaf particle per 0.15 s per rustling bush. */
   private emitLeaf(b: { id: string; x: number; y: number; r: number }, t: number, map: MapData): void {
     const next = this.leafTimers.get(b.id) ?? 0;
@@ -278,6 +344,8 @@ export class GameRenderer {
     this.floatingText.clear();
     this.hitStopRemaining = 0;
     this.smoothVisionRadius = DEFAULT_VISION;
+    this.ambientAcc = 0;
+    this.dusk = isDuskMatch(map.seed, QUALITY_PRESETS[this.governor.quality]);
   }
 
   ingestEvents(events: SimEvent[], localId: string): void {
@@ -340,6 +408,7 @@ export class GameRenderer {
     const quality = this.governor.recordFrame(input.frameMs);
     if (quality !== prevQuality) this.effects.particles.setCapacity(QUALITY_PRESETS[quality].maxParticles);
 
+    this.localAim = input.aimAngle;
     const realDt = input.dt;
     const dt = this.hitStopRemaining > 0 ? 0 : realDt;
     if (this.hitStopRemaining > 0) this.hitStopRemaining = Math.max(0, this.hitStopRemaining - realDt);
@@ -487,13 +556,19 @@ export class GameRenderer {
           f.dt,
         ),
       ),
-      world('vision', (f) => renderVisionOverlay(f.ctx, f.focus, f.visionRadius)),
+      world('vision', (f) => {
+        if (this.dusk) this.drawDusk(f);
+        else renderVisionOverlay(f.ctx, f.focus, f.visionRadius);
+      }),
       world('storm', (f) => {
         renderStormOverlay(f.ctx, f.snap, f.renderTime);
         if (f.quality.ambient) this.emitStormParticles(f);
       }),
-      world('ambient', noop),
+      world('ambient', (f) => {
+        if (f.quality.ambient) this.emitAmbient(f);
+      }),
       screen('post-fx', (f) => {
+        if (f.quality.postFx) this.drawBiomeGradeAndVignette(f);
         drawLowHpVignette(f.ctx, f.viewW, f.viewH, f.local, f.renderTime);
         drawOutsideStormGrade(f.ctx, f.viewW, f.viewH, f.snap.storm, f.local?.alive ? f.local : f.focus, f.quality.postFx);
       }),

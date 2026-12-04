@@ -47,6 +47,10 @@ export interface BiomePalette {
   poiLabel: string;
   /** Footstep / landing dust particles. */
   dust: string;
+  /** Full-screen biome colour grade (rgba overlay). */
+  grade: string;
+  /** Ambient drifting particles. */
+  ambient: { color: string; kind: 'dust' | 'leaf' | 'spray'; perSec: number };
 }
 
 export const BIOME_PALETTES: Record<MapId, BiomePalette> = {
@@ -67,6 +71,8 @@ export const BIOME_PALETTES: Record<MapId, BiomePalette> = {
     bridgePlank: '#714722',
     poiLabel: 'rgba(226, 232, 240, 0.22)',
     dust: '#6b7f5e',
+    grade: 'rgba(56,189,248,0.04)',
+    ambient: { color: '#e2e8f0', kind: 'dust', perSec: 6 },
   },
   desert: {
     floorBg: '#b89458',
@@ -85,6 +91,8 @@ export const BIOME_PALETTES: Record<MapId, BiomePalette> = {
     bridgePlank: '#5c3b1d',
     poiLabel: 'rgba(30, 20, 10, 0.24)',
     dust: '#d9bf8c',
+    grade: 'rgba(251,191,36,0.07)',
+    ambient: { color: '#fde68a', kind: 'dust', perSec: 10 },
   },
   plantation: {
     floorBg: '#274432',
@@ -103,6 +111,8 @@ export const BIOME_PALETTES: Record<MapId, BiomePalette> = {
     bridgePlank: '#634020',
     poiLabel: 'rgba(226, 242, 232, 0.2)',
     dust: '#4f6b45',
+    grade: 'rgba(34,197,94,0.06)',
+    ambient: { color: '#4ade80', kind: 'leaf', perSec: 5 },
   },
   islands: {
     floorBg: '#3d5a45',
@@ -121,5 +131,7 @@ export const BIOME_PALETTES: Record<MapId, BiomePalette> = {
     bridgePlank: '#754c24',
     poiLabel: 'rgba(226, 232, 240, 0.24)',
     dust: '#cdb88a',
+    grade: 'rgba(14,165,233,0.05)',
+    ambient: { color: '#e0f2fe', kind: 'spray', perSec: 6 },
   },
 };

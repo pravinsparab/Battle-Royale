@@ -15,6 +15,11 @@ export const QUALITY_PRESETS: Record<GraphicsQuality, QualityPreset> = {
   high: { maxParticles: 2000, casings: true, chunkCache: true, ambient: true, postFx: true, duskVariant: true },
 };
 
+/** Dusk variant: High quality only, on one in four match seeds. */
+export function isDuskMatch(seed: number, preset: QualityPreset): boolean {
+  return preset.duskVariant && (seed >>> 0) % 4 === 0;
+}
+
 const WINDOW_MS = 3000;
 const SLOW_AVG_MS = 20;
 const MAX_VALID_FRAME_MS = 250;

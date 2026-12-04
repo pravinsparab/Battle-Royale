@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { QualityGovernor, QUALITY_PRESETS } from '../../src/render/quality';
+import { isDuskMatch, QualityGovernor, QUALITY_PRESETS } from '../../src/render/quality';
 
 function feed(g: QualityGovernor, n: number, ms: number): void {
   for (let i = 0; i < n; i++) g.recordFrame(ms);
@@ -43,5 +43,13 @@ describe('QualityGovernor', () => {
     expect(QUALITY_PRESETS.low.maxParticles).toBe(300);
     expect(QUALITY_PRESETS.high.duskVariant).toBe(true);
     expect(QUALITY_PRESETS.medium.postFx).toBe(true);
+  });
+});
+
+describe('isDuskMatch', () => {
+  it('is true only for seeds divisible by 4 on a dusk-enabled preset', () => {
+    expect(isDuskMatch(8, QUALITY_PRESETS.high)).toBe(true);
+    expect(isDuskMatch(9, QUALITY_PRESETS.high)).toBe(false);
+    expect(isDuskMatch(8, QUALITY_PRESETS.medium)).toBe(false);
   });
 });
