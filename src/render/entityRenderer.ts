@@ -15,6 +15,7 @@ import { drawHeldItemInHands, renderLootToken } from './itemIcons';
 import { PALETTE } from './palette';
 import { ParticlePool } from './particlePool';
 import { QUALITY_PRESETS } from './quality';
+import { SpriteCache, defaultCanvasFactory } from './spriteCache';
 import { drawFighterBody } from './playerSkins';
 
 export interface VisualRing {
@@ -245,6 +246,11 @@ export function renderPropsAndLoot(
   }
 }
 
+let spriteCache: SpriteCache | null = null;
+function sprites(): SpriteCache {
+  return (spriteCache ??= new SpriteCache(defaultCanvasFactory));
+}
+
 export function renderPlayersAndCombat(
   ctx: CanvasRenderingContext2D,
   snap: WorldSnapshot,
@@ -258,20 +264,13 @@ export function renderPlayersAndCombat(
   // Projectiles with tapered trails
   for (const p of snap.projectiles) {
     const tailLen = 24;
-    const speed = Math.hypot(p.vx, p.vy) || 1;
-    const tx = p.x - (p.vx / speed) * tailLen;
-    const ty = p.y - (p.vy / speed) * tailLen;
-
-    const grad = ctx.createLinearGradient(tx, ty, p.x, p.y);
-    grad.addColorStop(0, 'rgba(255,255,255,0)');
-    grad.addColorStop(1, p.color);
-    ctx.strokeStyle = grad;
-    ctx.lineWidth = p.radius * 1.4;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(tx, ty);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
+    const trail = sprites().getTrail(p.color, tailLen, p.radius * 1.4);
+    const th = Math.max(1, Math.ceil(p.radius * 1.4));
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(Math.atan2(p.vy, p.vx));
+    ctx.drawImage(trail, -tailLen, -th / 2, tailLen, th);
+    ctx.restore();
 
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
