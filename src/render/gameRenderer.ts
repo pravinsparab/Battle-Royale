@@ -59,6 +59,13 @@ export interface MatchRenderResult {
 
 /** Extra world margin culled around the viewport. */
 const VIEW_PAD = 80;
+const ROTATION_MARGIN = 60;
+const FLIGHT_ZOOM = 0.6;
+const SCOPE_ZOOM = 1.15;
+const SCOPE_LOOK_AHEAD = 180;
+const DEFAULT_LOOK_AHEAD = 45;
+const EXPLOSION_ZOOM_PULSE = -0.06;
+const EXPLOSION_ZOOM_PULSE_SEC = 0.25;
 /** Bake-time cull margin so shadows/labels straddling a chunk edge are not dropped. */
 const CHUNK_BAKE_PAD = 32;
 const MAX_CHUNK_SCALE = 1.5;
@@ -337,6 +344,7 @@ export class GameRenderer {
     this.wakeTimers.clear();
     this.key = `${map.seed}_${map.mapId}`;
     this.camera.snapTo(map.flightPath.planeX, map.flightPath.planeY);
+    this.camera.zoom = this.camera.targetZoom = FLIGHT_ZOOM;
     this.effects.clear();
     this.tracers.clear();
     this.animator.reset();
@@ -379,12 +387,15 @@ export class GameRenderer {
     const camera = this.camera;
     for (const ev of events) {
       if (ev.type === 'SHOT_FIRED' && ev.ownerId === localId) {
-        if (ev.weaponId === 'sniper' || ev.weaponId === 'shotgun') camera.addTrauma(0.28);
-        else if (ev.weaponId !== 'fists') camera.addTrauma(0.1);
+        if (ev.weaponId === 'sniper' || ev.weaponId === 'shotgun') camera.addKick(ev.angle, 0.28);
+        else if (ev.weaponId !== 'fists') camera.addKick(ev.angle, 0.1);
       } else if (ev.type === 'EXPLOSION') {
         this.decals.add('scorch', ev.x, ev.y, '#1c1917', ev.radius * 0.45);
         const d = Math.hypot(ev.x - camera.x, ev.y - camera.y);
-        if (d < 650) camera.addTrauma(0.55 * (1 - d / 650));
+        if (d < 650) {
+          camera.addTrauma(0.55 * (1 - d / 650));
+          camera.pulseZoom(EXPLOSION_ZOOM_PULSE, EXPLOSION_ZOOM_PULSE_SEC);
+        }
       } else if (ev.type === 'DAMAGE_TAKEN' && ev.victimId === localId) {
         camera.addTrauma(Math.min(0.45, ev.amount / 80));
       }
@@ -392,7 +403,7 @@ export class GameRenderer {
   }
 
   screenToWorld(sx: number, sy: number): { x: number; y: number } {
-    return { x: this.camera.x - this.viewW / 2 + sx, y: this.camera.y - this.viewH / 2 + sy };
+    return this.camera.screenToWorld(sx, sy, this.viewW, this.viewH);
   }
 
   toggleDebug(): void {
@@ -423,7 +434,12 @@ export class GameRenderer {
     const focus = local?.alive ? local : spectateTarget ?? local;
     if (focus) {
       const isLocal = focus.id === local?.id;
-      const lookOffset = isLocal && !focus.inPlane ? 45 : 0;
+      const airborne = focus.inPlane || focus.isParachuting;
+      const activeSlot = focus.inventory.activeSlot;
+      const activeGun = activeSlot === 0 || activeSlot === 1 ? focus.inventory.guns[activeSlot]?.id : undefined;
+      const scoped = isLocal && input.scoped && !airborne && activeGun === 'sniper';
+      this.camera.targetZoom = airborne ? FLIGHT_ZOOM : scoped ? SCOPE_ZOOM : 1;
+      const lookOffset = !isLocal || focus.inPlane ? 0 : scoped ? SCOPE_LOOK_AHEAD : DEFAULT_LOOK_AHEAD;
       this.camera.update(focus.x, focus.y, isLocal ? input.aimAngle : focus.aimAngle, lookOffset, dt);
     }
 
@@ -446,6 +462,9 @@ export class GameRenderer {
     const viewH = this.viewH;
     const camX = this.camera.renderX;
     const camY = this.camera.renderY;
+    const zoom = this.camera.effectiveZoom;
+    const halfW = viewW / 2 / zoom + ROTATION_MARGIN + VIEW_PAD;
+    const halfH = viewH / 2 / zoom + ROTATION_MARGIN + VIEW_PAD;
 
     const ctx = this.ctx;
     ctx.fillStyle = '#1e293b';
@@ -459,10 +478,10 @@ export class GameRenderer {
       local,
       viewW,
       viewH,
-      left: camX - viewW / 2 - VIEW_PAD,
-      top: camY - viewH / 2 - VIEW_PAD,
-      right: camX + viewW / 2 + VIEW_PAD,
-      bottom: camY + viewH / 2 + VIEW_PAD,
+      left: camX - halfW,
+      top: camY - halfH,
+      right: camX + halfW,
+      bottom: camY + halfH,
       dt,
       renderTime: this.renderTime,
       quality: QUALITY_PRESETS[quality],
@@ -470,7 +489,7 @@ export class GameRenderer {
       mouseX: input.mouseX,
       mouseY: input.mouseY,
     };
-    this.pipeline.render(frame, (c) => c.translate(viewW / 2 - camX, viewH / 2 - camY));
+    this.pipeline.render(frame, (c) => this.camera.applyTransform(c, viewW, viewH));
 
     return { local, spectateTarget, focus };
   }

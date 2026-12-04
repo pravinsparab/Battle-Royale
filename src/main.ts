@@ -39,6 +39,7 @@ const keys = new Set<string>();
 let mouseScreenX = window.innerWidth / 2;
 let mouseScreenY = window.innerHeight / 2;
 let mouseDown = false;
+let rightMouseDown = false;
 let pendingDash = false;
 let pendingReload = false;
 let pendingInteract = false;
@@ -201,15 +202,20 @@ window.addEventListener('mousedown', (e) => {
     audio.unlock();
     mouseDown = true;
   }
+  if (e.button === 2 && (e.target as HTMLElement)?.id === 'game-canvas') rightMouseDown = true;
 });
+
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('mouseup', (e) => {
   if (e.button === 0) mouseDown = false;
+  if (e.button === 2) rightMouseDown = false;
 });
 
 window.addEventListener('blur', () => {
   keys.clear();
   mouseDown = false;
+  rightMouseDown = false;
 });
 
 function resizeCanvas(): void {
@@ -269,7 +275,7 @@ function frame(now: number): void {
         aimAngle,
         mouseX: mouseScreenX,
         mouseY: mouseScreenY,
-        scoped: false,
+        scoped: rightMouseDown,
         dt,
         frameMs,
       });
