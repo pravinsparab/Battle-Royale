@@ -28,6 +28,8 @@ A 100% **frontend-only**, 2D top-down Minimalist `.io` Battle Royale web game su
 | [06 — Loot, Inventory & Destructibles](docs/06-loot-inventory-and-destructibles.md) | Items & Props | 6-slot loadout + armor, smart auto-pickup, breakable crates, explosive barrels, death drops |
 | [07 — AI Bots & Lobby Backfill](docs/07-ai-bots-and-lobby-backfill.md) | Bot Intelligence | 25-contender backfill, 6-state FSM, obstacle steering, strafing combat, humanized aim |
 | [08 — Visual Style, HUD & Audio](docs/08-visual-style-hud-and-audio.md) | Presentation & UX | Minimalist `.io` color system, Canvas layers, HUD layout, procedural Web Audio SFX, `localStorage` |
+| [09 — Graphics & Player Overhaul Plan](docs/09-graphics-and-player-overhaul-plan.md) | Visual Upgrade | Render perf foundation, animated player/weapons, combat juice, world atmosphere, camera & HUD polish |
+| [10 — Feature Roadmap](docs/10-feature-roadmap.md) | New Functionality | Gameplay depth, modes, progression, social/P2P, UX/platform, content & tech — sliced into v1.1–v2.0 |
 
 ---
 
