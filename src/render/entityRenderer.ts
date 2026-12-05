@@ -1150,6 +1150,7 @@ export function renderScreenOverlays(
   effects: EffectsPool,
   viewer: SnapshotPlayer | undefined,
   crosshair?: CrosshairInfo,
+  hideCrosshair = false,
 ): void {
   // Damage direction vignette arc
   if (effects.damageArcTimer > 0) {
@@ -1167,26 +1168,34 @@ export function renderScreenOverlays(
 
   // Crosshair + Hitmarker
   if (viewer && viewer.alive && !viewer.inPlane) {
-    ctx.save();
-    ctx.translate(mouseScreenX, mouseScreenY);
-    drawCrosshair(ctx, crosshair);
-
-    if (effects.hitmarkerTimer > 0) {
-      ctx.strokeStyle = effects.hitmarkerColor;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(-8, -8);
-      ctx.lineTo(-3, -3);
-      ctx.moveTo(8, -8);
-      ctx.lineTo(3, -3);
-      ctx.moveTo(-8, 8);
-      ctx.lineTo(-3, 3);
-      ctx.moveTo(8, 8);
-      ctx.lineTo(3, 3);
-      ctx.stroke();
+    if (!hideCrosshair) {
+      ctx.save();
+      ctx.translate(mouseScreenX, mouseScreenY);
+      drawCrosshair(ctx, crosshair);
+      if (effects.hitmarkerTimer > 0) drawHitmarker(ctx, effects.hitmarkerColor);
+      ctx.restore();
+    } else if (effects.hitmarkerTimer > 0) {
+      ctx.save();
+      ctx.translate(viewW / 2, viewH / 2);
+      drawHitmarker(ctx, effects.hitmarkerColor);
+      ctx.restore();
     }
-    ctx.restore();
   }
+}
+
+function drawHitmarker(ctx: CanvasRenderingContext2D, color: string): void {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(-8, -8);
+  ctx.lineTo(-3, -3);
+  ctx.moveTo(8, -8);
+  ctx.lineTo(3, -3);
+  ctx.moveTo(-8, 8);
+  ctx.lineTo(-3, 3);
+  ctx.moveTo(8, 8);
+  ctx.lineTo(3, 3);
+  ctx.stroke();
 }
 
 export interface CrosshairInfo {

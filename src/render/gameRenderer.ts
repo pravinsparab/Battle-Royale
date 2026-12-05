@@ -50,6 +50,7 @@ export interface MatchRenderInput {
   mouseX: number;
   mouseY: number;
   scoped: boolean;
+  hideCrosshair?: boolean;
   dt: number;
   frameMs: number;
 }
@@ -70,6 +71,16 @@ const STORM_CHEVRON_RING = 90;
 const ROTATION_MARGIN = 60;
 const FLIGHT_ZOOM = 0.6;
 const SCOPE_ZOOM = 1.15;
+
+/**
+ * Normalizes camera base zoom on small mobile viewports so phones see tactical
+ * world area comparable to 1280x720 desktop while desktop stays at 1.0.
+ */
+export function computeViewportBaseZoom(viewW: number, viewH: number): number {
+  if (viewW <= 0 || viewH <= 0) return 1;
+  const ratio = Math.min(viewW / 1280, viewH / 720) * 1.15;
+  return Math.min(1, Math.max(0.58, ratio));
+}
 const SCOPE_LOOK_AHEAD = 180;
 const DEFAULT_LOOK_AHEAD = 45;
 const EXPLOSION_ZOOM_PULSE = -0.06;
@@ -158,6 +169,7 @@ export class GameRenderer {
   private wakeTimers = new Map<string, number>();
   private readonly sprites: SpriteCache;
   private debug = false;
+  private hideCrosshair = false;
   private dusk = false;
   private ambientAcc = 0;
   private localAim = 0;
@@ -500,10 +512,12 @@ export class GameRenderer {
       const activeGun = activeSlot === 0 || activeSlot === 1 ? focus.inventory.guns[activeSlot]?.id : undefined;
       const scoped = isLocal && input.scoped && !airborne && activeGun === 'sniper';
       this.scopedActive = scoped;
-      this.camera.targetZoom = airborne ? FLIGHT_ZOOM : scoped ? SCOPE_ZOOM : 1;
+      const baseZoom = computeViewportBaseZoom(this.viewW, this.viewH);
+      this.camera.targetZoom = baseZoom * (airborne ? FLIGHT_ZOOM : scoped ? SCOPE_ZOOM : 1);
       const lookOffset = !isLocal || focus.inPlane ? 0 : scoped ? SCOPE_LOOK_AHEAD : DEFAULT_LOOK_AHEAD;
       this.camera.update(focus.x, focus.y, isLocal ? input.aimAngle : focus.aimAngle, lookOffset, dt);
     }
+    this.hideCrosshair = Boolean(input.hideCrosshair);
 
     const targetVision = focus ? getVisionRange(focus.inventory, focus.inPlane || focus.isParachuting) : DEFAULT_VISION;
     this.smoothVisionRadius += (targetVision - this.smoothVisionRadius) * (1 - Math.exp(-10 * dt));
@@ -698,7 +712,7 @@ export class GameRenderer {
         this.confetti.render(f.ctx);
       }),
       screen('screen-overlays', (f) => {
-        renderScreenOverlays(f.ctx, f.viewW, f.viewH, f.mouseX, f.mouseY, this.effects, f.local, this.crosshairInfo(f));
+        renderScreenOverlays(f.ctx, f.viewW, f.viewH, f.mouseX, f.mouseY, this.effects, f.local, this.crosshairInfo(f), this.hideCrosshair);
         this.drawOffscreenIndicators(f);
       }),
       screen('minimap', (f) => this.minimap.render(f.ctx, f.map, f.snap, f.focus)),

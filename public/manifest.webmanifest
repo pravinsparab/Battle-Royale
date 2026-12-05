@@ -1,0 +1,18 @@
+{
+  "name": "VECTOR ROYALE",
+  "short_name": "VECTOR BR",
+  "description": "2D top-down Battle Royale playable on desktop and mobile.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0b111e",
+  "theme_color": "#0b111e",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

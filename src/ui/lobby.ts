@@ -18,6 +18,7 @@ export interface LobbyCallbacks {
   onLeaveRoom: () => void;
   onToggleMute: (muted: boolean) => void;
   onSettingsChange: (profile: PlayerProfile) => void;
+  onOpenHudCustomizer?: () => void;
 }
 
 export class LobbyUI {
@@ -28,6 +29,7 @@ export class LobbyUI {
   private joinCodeDraft = '';
   private joinError = '';
   private guideOpen = false;
+  private settingsOpen = false;
   private roomState: { code: string; isHost: boolean; peers: LobbyContender[]; hostId: string } | null = null;
 
   constructor(root: HTMLElement, profile: PlayerProfile, callbacks: LobbyCallbacks) {
@@ -42,9 +44,14 @@ export class LobbyUI {
     }
 
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'Escape' && this.guideOpen && !this.root.classList.contains('hidden')) {
-        this.guideOpen = false;
-        this.render();
+      if (e.code === 'Escape' && !this.root.classList.contains('hidden')) {
+        if (this.guideOpen) {
+          this.guideOpen = false;
+          this.render();
+        } else if (this.settingsOpen) {
+          this.settingsOpen = false;
+          this.render();
+        }
       }
     });
 
@@ -149,14 +156,7 @@ export class LobbyUI {
             <span class="brand-tag">2D ARENA // 25 CONTENDERS</span>
           </div>
           <div class="topbar-actions">
-            <button type="button" id="btn-open-guide" class="btn-utility">FIELD GUIDE</button>
-            <select id="sel-quality" class="btn-utility" aria-label="Graphics quality">
-              <option value="low"${this.profile.graphicsQuality === 'low' ? ' selected' : ''}>GFX: LOW</option>
-              <option value="medium"${this.profile.graphicsQuality === 'medium' ? ' selected' : ''}>GFX: MEDIUM</option>
-              <option value="high"${this.profile.graphicsQuality === 'high' ? ' selected' : ''}>GFX: HIGH</option>
-            </select>
-            <button type="button" id="btn-dmgnums" class="btn-utility" aria-pressed="${this.profile.showDamageNumbers}">${this.profile.showDamageNumbers ? 'DMG NUMBERS: ON' : 'DMG NUMBERS: OFF'}</button>
-            <button type="button" id="btn-mute" class="btn-utility" aria-pressed="${!this.profile.muted}">${this.profile.muted ? 'SOUND: OFF' : 'SOUND: ON'}</button>
+            <button type="button" id="btn-open-settings" class="btn-utility" aria-haspopup="dialog" aria-expanded="${this.settingsOpen}">SETTINGS</button>
           </div>
         </header>
 
@@ -211,6 +211,66 @@ export class LobbyUI {
         </footer>
       </main>
 
+      ${
+        this.settingsOpen
+          ? `<div id="lobby-settings-modal" class="summary-modal" role="dialog" aria-modal="true" aria-labelledby="lobby-settings-title">
+              <div class="settings-card">
+                <div class="help-card-header">
+                  <h2 id="lobby-settings-title">SETTINGS</h2>
+                  <button type="button" id="btn-close-settings" class="btn-utility">Close [Esc]</button>
+                </div>
+                <div class="settings-list">
+                  <div class="settings-row">
+                    <div class="settings-meta">
+                      <strong>GRAPHICS QUALITY</strong>
+                      <span>Shadows, foliage detail, and particle density</span>
+                    </div>
+                    <select id="sel-quality" class="btn-utility" aria-label="Graphics quality">
+                      <option value="low"${this.profile.graphicsQuality === 'low' ? ' selected' : ''}>LOW</option>
+                      <option value="medium"${this.profile.graphicsQuality === 'medium' ? ' selected' : ''}>MEDIUM</option>
+                      <option value="high"${this.profile.graphicsQuality === 'high' ? ' selected' : ''}>HIGH</option>
+                    </select>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-meta">
+                      <strong>DAMAGE NUMBERS</strong>
+                      <span>Floating hit values during combat</span>
+                    </div>
+                    <button type="button" id="btn-dmgnums" class="btn-utility" aria-pressed="${this.profile.showDamageNumbers}">${this.profile.showDamageNumbers ? 'ON' : 'OFF'}</button>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-meta">
+                      <strong>TOUCH AIM ASSIST</strong>
+                      <span>Soft pull toward visible enemies on touch</span>
+                    </div>
+                    <button type="button" id="btn-touch-aim" class="btn-utility" aria-pressed="${this.profile.touchAimAssist}">${this.profile.touchAimAssist ? 'ON' : 'OFF'}</button>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-meta">
+                      <strong>SOUND AUDIO</strong>
+                      <span>Synthesized gunfire and match effects</span>
+                    </div>
+                    <button type="button" id="btn-mute" class="btn-utility" aria-pressed="${!this.profile.muted}">${this.profile.muted ? 'OFF' : 'ON'}</button>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-meta">
+                      <strong>HUD LAYOUT</strong>
+                      <span>Reposition and resize touch sticks and HUD</span>
+                    </div>
+                    <button type="button" id="btn-hud-custom" class="btn-utility">CUSTOMIZE</button>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-meta">
+                      <strong>FIELD GUIDE</strong>
+                      <span>Controls, weapons, water rules, and tips</span>
+                    </div>
+                    <button type="button" id="btn-open-guide" class="btn-utility">OPEN</button>
+                  </div>
+                </div>
+              </div>
+            </div>`
+          : ''
+      }
       ${
         this.guideOpen
           ? `<div id="lobby-guide-modal" class="summary-modal" role="dialog" aria-modal="true" aria-labelledby="lobby-guide-title">
@@ -301,6 +361,21 @@ export class LobbyUI {
       });
     });
 
+    this.root.querySelector('#btn-open-settings')?.addEventListener('click', () => {
+      this.settingsOpen = true;
+      this.render();
+    });
+    this.root.querySelector('#btn-close-settings')?.addEventListener('click', () => {
+      this.settingsOpen = false;
+      this.render();
+    });
+    this.root.querySelector('#lobby-settings-modal')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) {
+        this.settingsOpen = false;
+        this.render();
+      }
+    });
+
     this.root.querySelector('#sel-quality')?.addEventListener('change', (e) => {
       const v = (e.target as HTMLSelectElement).value;
       this.profile.graphicsQuality = v === 'low' || v === 'medium' ? v : 'high';
@@ -311,7 +386,15 @@ export class LobbyUI {
     dmgBtn?.addEventListener('click', () => {
       this.profile.showDamageNumbers = !this.profile.showDamageNumbers;
       dmgBtn.setAttribute('aria-pressed', String(this.profile.showDamageNumbers));
-      dmgBtn.textContent = this.profile.showDamageNumbers ? 'DMG NUMBERS: ON' : 'DMG NUMBERS: OFF';
+      dmgBtn.textContent = this.profile.showDamageNumbers ? 'ON' : 'OFF';
+      saveProfile(this.profile);
+      this.callbacks.onSettingsChange(this.profile);
+    });
+    const touchAimBtn = this.root.querySelector<HTMLButtonElement>('#btn-touch-aim');
+    touchAimBtn?.addEventListener('click', () => {
+      this.profile.touchAimAssist = !this.profile.touchAimAssist;
+      touchAimBtn.setAttribute('aria-pressed', String(this.profile.touchAimAssist));
+      touchAimBtn.textContent = this.profile.touchAimAssist ? 'ON' : 'OFF';
       saveProfile(this.profile);
       this.callbacks.onSettingsChange(this.profile);
     });
@@ -321,8 +404,14 @@ export class LobbyUI {
       this.callbacks.onToggleMute(this.profile.muted);
       this.render();
     });
+    this.root.querySelector('#btn-hud-custom')?.addEventListener('click', () => {
+      this.settingsOpen = false;
+      this.render();
+      this.callbacks.onOpenHudCustomizer?.();
+    });
 
     const openGuide = () => {
+      this.settingsOpen = false;
       this.guideOpen = true;
       this.render();
     };

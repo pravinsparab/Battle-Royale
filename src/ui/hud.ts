@@ -3,6 +3,7 @@ import type { SimEvent } from '../sim/types';
 import type { SnapshotPlayer, WorldSnapshot } from '../net/transport';
 import { drawKillFeedIcon, drawSlotIcon } from '../render/itemIcons';
 import { renderHowToPlayMarkup } from './howToPlay';
+import type { HudLayoutConfig } from './storage';
 
 interface KillFeedEntry {
   killer: string;
@@ -56,6 +57,8 @@ export interface HudCallbacks {
   onSpectateNext: () => void;
   onReturnToLobby: () => void;
   onPlayAgain: () => void;
+  onInteract?: () => void;
+  onOpenHudCustomizer?: () => void;
   canPlayAgain: boolean;
 }
 
@@ -94,6 +97,20 @@ export class HudUI {
 
   show(): void {
     this.root.classList.remove('hidden');
+  }
+
+  applyLayout(layout: HudLayoutConfig): void {
+    const bottom = this.root.querySelector<HTMLElement>('.hud-bottom');
+    if (bottom) {
+      bottom.style.transform = `translateX(-50%) scale(${layout.hudScale})`;
+      bottom.style.transformOrigin = 'bottom center';
+      bottom.style.opacity = String(layout.hudOpacity);
+    }
+    const topCenter = this.root.querySelector<HTMLElement>('.hud-top-center');
+    const topRight = this.root.querySelector<HTMLElement>('.hud-top-right');
+    if (topCenter) topCenter.style.opacity = String(layout.hudOpacity);
+    if (topRight) topRight.style.opacity = String(layout.hudOpacity);
+    this.root.querySelector('#hud-killfeed')?.classList.toggle('hidden', !layout.showKillFeed);
   }
 
   hide(): void {
@@ -320,6 +337,7 @@ export class HudUI {
         <div class="hud-row">
           <div id="hud-alive" class="hud-pill hud-score">ALIVE 25</div>
           <div id="hud-kills" class="hud-pill hud-score">KILLS 0</div>
+          <button type="button" id="btn-hud-fs" class="hud-pill hud-help-btn" title="Fullscreen" aria-label="Toggle fullscreen">FS</button>
           <button type="button" id="btn-hud-help" class="hud-pill hud-help-btn" title="Field Guide (H)">GUIDE [H]</button>
         </div>
         <div id="hud-killfeed" class="killfeed"></div>
@@ -359,7 +377,10 @@ export class HudUI {
         <div class="help-card">
           <div class="help-card-header">
             <h2 id="hud-guide-title">FIELD GUIDE &amp; CONTROLS</h2>
-            <button type="button" id="btn-close-help" class="btn-utility">Close [H / Esc]</button>
+            <div class="help-header-actions">
+              <button type="button" id="btn-hud-custom-match" class="btn-utility">HUD LAYOUT</button>
+              <button type="button" id="btn-close-help" class="btn-utility">Close [H / Esc]</button>
+            </div>
           </div>
           ${renderHowToPlayMarkup()}
         </div>
@@ -374,10 +395,24 @@ export class HudUI {
           </div>
         </div>
       </div>
+      <div id="rotate-overlay" class="rotate-overlay" role="status" aria-live="polite">
+        <div class="rotate-card">
+          <h2>ROTATE TO LANDSCAPE</h2>
+          <p>VECTOR ROYALE plays best in horizontal widescreen orientation.</p>
+          <button type="button" id="btn-dismiss-rotate" class="btn-utility">PLAY ANYWAY</button>
+        </div>
+      </div>
     `;
 
     this.root.querySelectorAll<HTMLButtonElement>('.hotbar-slot').forEach((btn) => {
       btn.addEventListener('click', () => this.callbacks.onSelectSlot(Number(btn.dataset.slot)));
+    });
+    this.root.querySelector('#hud-prompt')?.addEventListener('click', () => this.callbacks.onInteract?.());
+    this.root.querySelector('#btn-hud-fs')?.addEventListener('click', () => {
+      void toggleFullscreenLandscape();
+    });
+    this.root.querySelector('#btn-dismiss-rotate')?.addEventListener('click', () => {
+      this.root.querySelector('#rotate-overlay')?.classList.add('dismissed');
     });
     this.root.querySelector('#btn-spec-prev')?.addEventListener('click', () => this.callbacks.onSpectatePrev());
     this.root.querySelector('#btn-spec-next')?.addEventListener('click', () => this.callbacks.onSpectateNext());
@@ -385,7 +420,25 @@ export class HudUI {
     this.root.querySelector('#btn-sum-lobby')?.addEventListener('click', () => this.callbacks.onReturnToLobby());
     this.root.querySelector('#btn-play-again')?.addEventListener('click', () => this.callbacks.onPlayAgain());
     this.root.querySelector('#btn-hud-help')?.addEventListener('click', () => this.toggleHelp());
+    this.root.querySelector('#btn-hud-custom-match')?.addEventListener('click', () => {
+      this.closeHelp();
+      this.callbacks.onOpenHudCustomizer?.();
+    });
     this.root.querySelector('#btn-close-help')?.addEventListener('click', () => this.closeHelp());
+  }
+}
+
+async function toggleFullscreenLandscape(): Promise<void> {
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+      return;
+    }
+    await document.documentElement.requestFullscreen?.();
+    const orientation = screen.orientation as { lock?: (mode: string) => Promise<void> } | undefined;
+    await orientation?.lock?.('landscape');
+  } catch {
+    // Fullscreen or orientation lock is unsupported or blocked by browser policy
   }
 }
 

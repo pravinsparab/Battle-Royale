@@ -11,13 +11,17 @@ import { MAP_CONFIGS, type MapId, type MapSelectionId } from './sim/constants';
 import { generateWorld } from './sim/mapGen';
 import type { MapData, PlayerInput, SimEvent } from './sim/types';
 import { HudUI } from './ui/hud';
+import { HudCustomizer } from './ui/hudCustomizer';
 import { LobbyUI } from './ui/lobby';
-import { loadProfile, recordMatchResult, type PlayerProfile } from './ui/storage';
+import { applyTouchAimAssist, TouchControls } from './input/touchControls';
+import { loadProfile, recordMatchResult, saveProfile, type PlayerProfile } from './ui/storage';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
+const touchRoot = document.getElementById('touch-controls-root')!;
 const hudRoot = document.getElementById('hud-root')!;
 const lobbyRoot = document.getElementById('lobby-root')!;
+const customizerRoot = document.getElementById('hud-customizer-root')!;
 
 let profile = loadProfile();
 const audio = new SynthAudio();
@@ -60,6 +64,7 @@ const lobby = new LobbyUI(lobbyRoot, profile, {
     profile = p;
     renderer.setSettings(renderSettings(p));
   },
+  onOpenHudCustomizer: () => openHudCustomizer(),
 });
 
 const hud = new HudUI(hudRoot, {
@@ -77,8 +82,57 @@ const hud = new HudUI(hudRoot, {
     teardownTransport();
     startSoloMatch(profile);
   },
+  onInteract: () => {
+    pendingInteract = true;
+  },
+  onOpenHudCustomizer: () => openHudCustomizer(),
   canPlayAgain: true,
 });
+
+const hudCustomizer = new HudCustomizer(customizerRoot);
+
+function openHudCustomizer(): void {
+  touchControls.setVisible(false);
+  hudCustomizer.open(profile.hudLayout, (nextLayout) => {
+    profile = { ...profile, hudLayout: nextLayout };
+    saveProfile(profile);
+    lobby.setProfile(profile);
+    touchControls.applyLayout(nextLayout);
+    hud.applyLayout(nextLayout);
+  });
+}
+
+type InputMode = 'mouse' | 'touch';
+const initialCoarseTouch =
+  typeof navigator !== 'undefined' &&
+  navigator.maxTouchPoints > 0 &&
+  Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+let activeInputMode: InputMode = initialCoarseTouch ? 'touch' : 'mouse';
+let lastTouchAimAngle: number | null = null;
+
+function setInputMode(mode: InputMode): void {
+  if (activeInputMode === mode) return;
+  activeInputMode = mode;
+  if (mode === 'mouse') {
+    touchControls.setVisible(false);
+  }
+}
+
+const touchControls = new TouchControls(touchRoot, () => {
+  audio.unlock();
+  setInputMode('touch');
+});
+touchControls.applyLayout(profile.hudLayout);
+hud.applyLayout(profile.hudLayout);
+
+function resolveSwapSlot(inv: { activeSlot: number; guns: readonly (unknown | null)[] }): number {
+  const active = inv.activeSlot;
+  if (active === 0) return inv.guns[1] ? 1 : 2;
+  if (active === 1) return inv.guns[0] ? 0 : 2;
+  if (inv.guns[0]) return 0;
+  if (inv.guns[1]) return 1;
+  return 2;
+}
 
 function resolveMapId(pref: MapSelectionId): MapId {
   if (pref !== 'random') return pref;
@@ -157,6 +211,8 @@ function teardownTransport(): void {
   transport = null;
   interpolator = null;
   activeMap = null;
+  lastTouchAimAngle = null;
+  touchControls.setVisible(false);
 }
 
 function handleSimEvents(events: SimEvent[]): void {
@@ -170,6 +226,7 @@ function handleSimEvents(events: SimEvent[]): void {
 // Input listeners
 window.addEventListener('keydown', (e) => {
   if (document.activeElement?.tagName === 'INPUT') return;
+  setInputMode('mouse');
   const code = e.code;
   keys.add(code);
 
@@ -194,7 +251,18 @@ window.addEventListener('keyup', (e) => {
   keys.delete(e.code);
 });
 
-window.addEventListener('mousemove', (e) => {
+window.addEventListener('pointerdown', (e) => {
+  audio.unlock();
+  if (e.pointerType === 'touch') {
+    setInputMode('touch');
+  } else if (e.pointerType === 'mouse') {
+    setInputMode('mouse');
+  }
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  setInputMode('mouse');
   mouseScreenX = e.clientX;
   mouseScreenY = e.clientY;
 });
@@ -218,6 +286,7 @@ window.addEventListener('blur', () => {
   keys.clear();
   mouseDown = false;
   rightMouseDown = false;
+  touchControls.resetAll();
 });
 
 function resizeCanvas(): void {
@@ -239,24 +308,62 @@ function frame(now: number): void {
   if (transport && interpolator && activeMap) {
     const snap = interpolator.getRenderSnapshot(now);
     const localPlayer = snap?.players.find((p) => p.id === transport!.localPlayerId);
+    const touchPlayable =
+      !hudCustomizer.isOpen() &&
+      activeInputMode === 'touch' &&
+      Boolean(snap && snap.phase !== 'LOBBY' && snap.phase !== 'MATCH_OVER' && localPlayer?.alive);
+    touchControls.setVisible(touchPlayable);
 
-    // Sample and dispatch player input
-    const moveX = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-    const moveY = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
+    if (localPlayer) {
+      const activeSlot = localPlayer.inventory.activeSlot;
+      const activeGun = activeSlot === 0 || activeSlot === 1 ? localPlayer.inventory.guns[activeSlot]?.id : undefined;
+      touchControls.updateContext({
+        inPlane: localPlayer.inPlane,
+        airborne: localPlayer.inPlane || localPlayer.isParachuting,
+        hasSniper: activeGun === 'sniper',
+        scoped: rightMouseDown,
+      });
+    }
+
+    const touchState = touchControls.getState();
+
+    // Sample and dispatch keyboard + touch input
+    const keyMoveX = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    const keyMoveY = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
+    const hasTouchMove = activeInputMode === 'touch' && (touchState.moveX !== 0 || touchState.moveY !== 0);
+    const moveX = hasTouchMove ? touchState.moveX : keyMoveX;
+    const moveY = hasTouchMove ? touchState.moveY : keyMoveY;
+
+    if (touchState.consumeSwap() && pendingSlot === null && localPlayer) {
+      pendingSlot = resolveSwapSlot(localPlayer.inventory);
+    }
 
     const worldMouse = renderer.screenToWorld(mouseScreenX, mouseScreenY);
-    const aimAngle = localPlayer ? Math.atan2(worldMouse.y - localPlayer.y, worldMouse.x - localPlayer.x) : 0;
+    const mouseAimAngle = localPlayer ? Math.atan2(worldMouse.y - localPlayer.y, worldMouse.x - localPlayer.x) : 0;
+    let aimAngle = mouseAimAngle;
+    if (activeInputMode === 'touch') {
+      const fallbackAim =
+        Math.hypot(touchState.moveX, touchState.moveY) > 0.2
+          ? Math.atan2(touchState.moveY, touchState.moveX)
+          : (lastTouchAimAngle ?? localPlayer?.aimAngle ?? 0);
+      const rawTouchAim = touchState.aimAngle ?? fallbackAim;
+      lastTouchAimAngle = rawTouchAim;
+      aimAngle =
+        localPlayer && snap
+          ? applyTouchAimAssist(rawTouchAim, localPlayer, snap.players, activeMap.bushes, profile.touchAimAssist)
+          : rawTouchAim;
+    }
 
     const input: PlayerInput = {
       seq: ++inputSeq,
       moveX,
       moveY,
       aimAngle,
-      fire: mouseDown,
-      dash: pendingDash,
-      reload: pendingReload,
-      interact: pendingInteract,
-      jump: pendingJump,
+      fire: mouseDown || (activeInputMode === 'touch' && touchState.fire),
+      dash: pendingDash || touchState.consumeDash(),
+      reload: pendingReload || touchState.consumeReload(),
+      interact: pendingInteract || touchState.consumeInteract(),
+      jump: pendingJump || touchState.consumeJump(),
       selectSlot: pendingSlot,
     };
 
@@ -277,7 +384,8 @@ function frame(now: number): void {
         aimAngle,
         mouseX: mouseScreenX,
         mouseY: mouseScreenY,
-        scoped: rightMouseDown,
+        scoped: rightMouseDown || (activeInputMode === 'touch' && touchState.scoped),
+        hideCrosshair: activeInputMode === 'touch',
         dt,
         frameMs,
       });

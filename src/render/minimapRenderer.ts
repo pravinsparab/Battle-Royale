@@ -19,10 +19,14 @@ export function zoneChanged(prev: NextZone | null, cur: StormState): boolean {
   );
 }
 
+/** Returns 108px on compact mobile viewports and 164px on desktop. */
+export function computeMinimapSize(viewW: number, viewH: number): number {
+  return viewW <= 900 || viewH <= 540 ? 108 : 164;
+}
+
 export class MinimapRenderer {
   private prevZone: NextZone | null = null;
   private pingStart = -Infinity;
-  private readonly size = 164;
   private cachedStatic: HTMLCanvasElement | OffscreenCanvas | null = null;
   private cachedKey = '';
 
@@ -32,17 +36,19 @@ export class MinimapRenderer {
     snap: WorldSnapshot,
     viewer: SnapshotPlayer | undefined,
   ): void {
-    const cacheKey = `${map.seed}_${map.mapId}`;
+    const viewW = ctx.canvas?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1280);
+    const viewH = ctx.canvas?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 720);
+    const s = computeMinimapSize(viewW, viewH);
+    const pad = s <= 120 ? 10 : 16;
+    const cacheKey = `${map.seed}_${map.mapId}_${s}`;
     if (this.cachedKey !== cacheKey || !this.cachedStatic) {
-      this.bakeStaticTerrain(map);
+      this.bakeStaticTerrain(map, s);
       this.prevZone = null;
       this.pingStart = -Infinity;
     }
     if (zoneChanged(this.prevZone, snap.storm)) this.pingStart = snap.elapsed;
     this.prevZone = { nextX: snap.storm.nextX, nextY: snap.storm.nextY, nextR: snap.storm.nextR };
 
-    const pad = 16;
-    const s = this.size;
     const scale = s / WORLD_SIZE;
 
     ctx.save();
@@ -159,9 +165,9 @@ export class MinimapRenderer {
     ctx.restore();
   }
 
-  private bakeStaticTerrain(map: MapData): void {
-    this.cachedStatic = bakeMapThumbnail(map, this.size);
-    this.cachedKey = `${map.seed}_${map.mapId}`;
+  private bakeStaticTerrain(map: MapData, size: number): void {
+    this.cachedStatic = bakeMapThumbnail(map, size);
+    this.cachedKey = `${map.seed}_${map.mapId}_${size}`;
   }
 }
 
