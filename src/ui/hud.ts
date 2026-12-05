@@ -70,6 +70,8 @@ export class HudUI {
   private readonly hpDrain = new DrainBar();
   private lastUpdateMs = 0;
   private summaryShown = false;
+  private deathShown = false;
+  private localElimination: { killerName: string; weaponId: string; placement: number } | null = null;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -83,6 +85,8 @@ export class HudUI {
     this.hpDrain.set(100);
     this.hpDrain.update(10);
     this.summaryShown = false;
+    this.deathShown = false;
+    this.localElimination = null;
     this.root.querySelector('#summary-modal')?.classList.add('hidden');
     this.root.querySelector('#help-modal')?.classList.add('hidden');
   }
@@ -117,7 +121,7 @@ export class HudUI {
     this.root.classList.add('hidden');
   }
 
-  ingestEvents(events: SimEvent[]): void {
+  ingestEvents(events: SimEvent[], localId?: string): void {
     const now = performance.now();
     for (const ev of events) {
       if (ev.type === 'ELIMINATED') {
@@ -128,6 +132,13 @@ export class HudUI {
           expiresAt: now + 5500,
         });
         if (this.killFeed.length > 4) this.killFeed.pop();
+        if (localId && ev.victimId === localId) {
+          this.localElimination = {
+            killerName: ev.killerName,
+            weaponId: ev.weaponId,
+            placement: ev.placement,
+          };
+        }
       }
     }
   }
@@ -137,6 +148,7 @@ export class HudUI {
     localPlayer: SnapshotPlayer | undefined,
     spectateTarget: SnapshotPlayer | undefined,
     disconnectReason: string | null,
+    isTouch = false,
   ): void {
     const now = performance.now();
     this.killFeed = this.killFeed.filter((k) => k.expiresAt > now);
@@ -174,7 +186,7 @@ export class HudUI {
 
     // Smart contextual action prompt
     const promptEl = this.root.querySelector('#hud-prompt')!;
-    const contextualPrompt = resolveContextualPrompt(localPlayer, snap);
+    const contextualPrompt = resolveContextualPrompt(localPlayer, snap, isTouch);
     if (contextualPrompt) {
       promptEl.textContent = contextualPrompt.text;
       promptEl.classList.toggle('urgent', contextualPrompt.urgent);
@@ -210,7 +222,7 @@ export class HudUI {
 
     const dashReady = (subject?.dashCooldown ?? 0) <= 0;
     this.root.querySelector('#dash-pill')!.textContent = dashReady
-      ? 'DASH READY [SPACE]'
+      ? (isTouch ? 'DASH READY' : 'DASH READY [SPACE]')
       : `DASH ${subject!.dashCooldown.toFixed(1)}s`;
     this.root.querySelector('#dash-pill')!.classList.toggle('ready', dashReady);
 
@@ -286,22 +298,52 @@ export class HudUI {
       }
     }
 
-    // Spectator bar
+    // Spectator bar & immediate elimination message
     const specBar = this.root.querySelector('#spectate-bar')!;
     if (localPlayer && !localPlayer.alive && snap.phase !== 'MATCH_OVER' && !disconnectReason) {
+      const place = localPlayer.placement || this.localElimination?.placement || snap.aliveCount + 1;
       specBar.classList.remove('hidden');
-      this.root.querySelector('#spec-name')!.textContent = `Spectating: ${spectateTarget?.name ?? '--'}`;
+      this.root.querySelector('#spec-name')!.textContent = `#${place} ELIMINATED | Spectating: ${spectateTarget?.name ?? '--'}`;
+      if (!this.deathShown) {
+        this.deathShown = true;
+        this.showDeathOverlay(snap, localPlayer);
+      }
     } else {
       specBar.classList.add('hidden');
     }
 
     // End-of-match or disconnect summary modal
-    if ((snap.phase === 'MATCH_OVER' || disconnectReason || (localPlayer && !localPlayer.alive && snap.aliveCount <= 1)) && !this.summaryShown) {
-      if (snap.phase === 'MATCH_OVER' || disconnectReason) {
-        this.summaryShown = true;
-        this.showSummary(snap, localPlayer, disconnectReason);
-      }
+    if ((snap.phase === 'MATCH_OVER' || disconnectReason) && !this.summaryShown) {
+      this.summaryShown = true;
+      this.showSummary(snap, localPlayer, disconnectReason);
     }
+  }
+
+  private showDeathOverlay(snap: WorldSnapshot, localPlayer: SnapshotPlayer): void {
+    const modal = this.root.querySelector('#summary-modal')!;
+    modal.classList.remove('hidden');
+
+    const titleEl = this.root.querySelector('#sum-title')!;
+    titleEl.textContent = 'YOU WERE ELIMINATED';
+    titleEl.classList.add('is-eliminated');
+
+    const placement = localPlayer.placement || this.localElimination?.placement || snap.aliveCount + 1;
+    const killer = this.localElimination?.killerName;
+    const weapon = this.localElimination ? formatEliminationWeapon(this.localElimination.weaponId) : '';
+    const causeText = killer
+      ? killer === 'The Storm'
+        ? 'Eliminated by The Storm'
+        : weapon
+          ? `Eliminated by ${killer} (${weapon})`
+          : `Eliminated by ${killer}`
+      : 'Eliminated from the arena';
+
+    this.root.querySelector('#sum-sub')!.textContent =
+      `#${placement} OF ${snap.players.length} | ${causeText} | Kills: ${localPlayer.kills} | Damage: ${localPlayer.damageDealt} | Time: ${Math.round(snap.elapsed)}s`;
+
+    const againBtn = this.root.querySelector('#btn-play-again') as HTMLButtonElement;
+    againBtn.classList.toggle('hidden', !this.callbacks.canPlayAgain);
+    this.root.querySelector('#btn-spectate')?.classList.remove('hidden');
   }
 
   private showSummary(
@@ -315,17 +357,21 @@ export class HudUI {
     const placement = localPlayer ? (localPlayer.alive ? 1 : localPlayer.placement) : snap.aliveCount;
     const isWin = !disconnectReason && placement === 1;
 
-    this.root.querySelector('#sum-title')!.textContent = disconnectReason
+    const titleEl = this.root.querySelector('#sum-title')!;
+    titleEl.textContent = disconnectReason
       ? 'CONNECTION LOST'
       : isWin
         ? '#1 VICTORY ROYALE'
         : `ELIMINATED (#${placement} OF ${snap.players.length})`;
+    titleEl.classList.toggle('is-eliminated', !isWin);
+
     this.root.querySelector('#sum-sub')!.textContent =
       disconnectReason ??
       `Eliminations: ${localPlayer?.kills ?? 0} | Damage Dealt: ${localPlayer?.damageDealt ?? 0} | Survival Time: ${Math.round(snap.elapsed)}s`;
 
     const againBtn = this.root.querySelector('#btn-play-again') as HTMLButtonElement;
     againBtn.classList.toggle('hidden', !this.callbacks.canPlayAgain || Boolean(disconnectReason));
+    this.root.querySelector('#btn-spectate')?.classList.add('hidden');
   }
 
   private buildDom(): void {
@@ -338,7 +384,7 @@ export class HudUI {
           <div id="hud-alive" class="hud-pill hud-score">ALIVE 25</div>
           <div id="hud-kills" class="hud-pill hud-score">KILLS 0</div>
           <button type="button" id="btn-hud-fs" class="hud-pill hud-help-btn" title="Fullscreen" aria-label="Toggle fullscreen">FS</button>
-          <button type="button" id="btn-hud-help" class="hud-pill hud-help-btn" title="Field Guide (H)">GUIDE [H]</button>
+          <button type="button" id="btn-hud-help" class="hud-pill hud-help-btn" title="Field Guide">GUIDE<span class="kbd-hint"> [H]</span></button>
         </div>
         <div id="hud-killfeed" class="killfeed"></div>
       </div>
@@ -355,7 +401,7 @@ export class HudUI {
             <div class="bar-wrap"><div id="hp-drain" class="bar-fill hp-drain"></div><div id="hp-fill" class="bar-fill hp"></div><span id="hp-text">100 HP</span></div>
             <div class="bar-wrap"><div id="armor-fill" class="bar-fill armor"></div><span id="armor-text">NO VEST</span></div>
             <div class="bar-wrap boost-wrap"><div id="boost-fill" class="bar-fill boost"></div><span id="boost-text">BOOST 0</span></div>
-            <div id="dash-pill" class="hud-pill ready">DASH READY [SPACE]</div>
+            <div id="dash-pill" class="hud-pill ready">DASH READY</div>
             <div id="sight-pill" class="hud-pill">SIGHT 3T</div>
           </div>
         </div>
@@ -379,7 +425,7 @@ export class HudUI {
             <h2 id="hud-guide-title">FIELD GUIDE &amp; CONTROLS</h2>
             <div class="help-header-actions">
               <button type="button" id="btn-hud-custom-match" class="btn-utility">HUD LAYOUT</button>
-              <button type="button" id="btn-close-help" class="btn-utility">Close [H / Esc]</button>
+              <button type="button" id="btn-close-help" class="btn-utility">Close<span class="kbd-hint"> [H / Esc]</span></button>
             </div>
           </div>
           ${renderHowToPlayMarkup()}
@@ -391,6 +437,7 @@ export class HudUI {
           <p id="sum-sub"></p>
           <div class="summary-actions">
             <button type="button" id="btn-play-again" class="btn-cta-volt"><span>PLAY AGAIN</span></button>
+            <button type="button" id="btn-spectate" class="btn-utility hidden">SPECTATE MATCH</button>
             <button type="button" id="btn-sum-lobby" class="btn-utility">RETURN TO LOBBY</button>
           </div>
         </div>
@@ -405,7 +452,18 @@ export class HudUI {
     `;
 
     this.root.querySelectorAll<HTMLButtonElement>('.hotbar-slot').forEach((btn) => {
-      btn.addEventListener('click', () => this.callbacks.onSelectSlot(Number(btn.dataset.slot)));
+      const slot = Number(btn.dataset.slot);
+      btn.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        e.preventDefault();
+        this.callbacks.onSelectSlot(slot);
+      });
+      btn.addEventListener('click', (e) => {
+        if (e.detail === 0) this.callbacks.onSelectSlot(slot);
+      });
+    });
+    this.root.querySelector('#btn-spectate')?.addEventListener('click', () => {
+      this.root.querySelector('#summary-modal')?.classList.add('hidden');
     });
     this.root.querySelector('#hud-prompt')?.addEventListener('click', () => this.callbacks.onInteract?.());
     this.root.querySelector('#btn-hud-fs')?.addEventListener('click', () => {
@@ -445,14 +503,30 @@ async function toggleFullscreenLandscape(): Promise<void> {
 function resolveContextualPrompt(
   player: SnapshotPlayer | undefined,
   snap: WorldSnapshot,
+  isTouch: boolean,
 ): { text: string; urgent: boolean } | null {
   if (!player || !player.alive) return null;
-  if (player.inPlane) return { text: 'PRESS [SPACE] TO DROP INTO ARENA', urgent: false };
-  if (player.isParachuting) return { text: 'PARACHUTING: STEER LANDING WITH [WASD]', urgent: false };
+  if (player.inPlane) {
+    return {
+      text: isTouch ? 'TAP [DROP] TO PARACHUTE INTO ARENA' : 'PRESS [SPACE] TO DROP INTO ARENA',
+      urgent: false,
+    };
+  }
+  if (player.isParachuting) {
+    return {
+      text: isTouch ? 'PARACHUTING: STEER WITH LEFT STICK' : 'PARACHUTING: STEER LANDING WITH [WASD]',
+      urgent: false,
+    };
+  }
   if (player.inWater) return { text: 'IN WATER: WEAPONS LOCKED (USE BRIDGES TO FIGHT)', urgent: true };
 
   const nearGun = findSwapPromptGun(player, snap);
-  if (nearGun) return { text: `[E] SWAP FOR ${nearGun.toUpperCase()}`, urgent: false };
+  if (nearGun) {
+    return {
+      text: isTouch ? `TAP HERE TO SWAP FOR ${nearGun.toUpperCase()}` : `[E] SWAP FOR ${nearGun.toUpperCase()}`,
+      urgent: false,
+    };
+  }
 
   const slot = player.inventory.activeSlot;
   if ((slot === 0 || slot === 1) && player.reloadTimer <= 0) {
@@ -460,14 +534,27 @@ function resolveContextualPrompt(
     if (gun && gun.ammoInMag === 0) {
       const ammoType = WEAPON_SPECS[gun.id].ammoType;
       if (ammoType && player.inventory.ammo[ammoType] > 0) {
-        return { text: 'MAG EMPTY: PRESS [R] TO RELOAD', urgent: true };
+        return {
+          text: isTouch ? 'MAG EMPTY: TAP [RLD] TO RELOAD' : 'MAG EMPTY: PRESS [R] TO RELOAD',
+          urgent: true,
+        };
       }
     }
   }
 
   if (player.hp < 50 && player.healTimer <= 0) {
-    if (player.inventory.medkits > 0) return { text: 'LOW HP: PRESS [6] FOR MEDKIT', urgent: true };
-    if (player.inventory.bandages > 0) return { text: 'LOW HP: PRESS [5] FOR BANDAGE', urgent: true };
+    if (player.inventory.medkits > 0) {
+      return {
+        text: isTouch ? 'LOW HP: TAP MEDKIT SLOT TO HEAL' : 'LOW HP: PRESS [6] FOR MEDKIT',
+        urgent: true,
+      };
+    }
+    if (player.inventory.bandages > 0) {
+      return {
+        text: isTouch ? 'LOW HP: TAP BANDAGE SLOT TO HEAL' : 'LOW HP: PRESS [5] FOR BANDAGE',
+        urgent: true,
+      };
+    }
   }
 
   return null;
@@ -484,6 +571,15 @@ function findSwapPromptGun(player: SnapshotPlayer, snap: WorldSnapshot): string 
   return null;
 }
 
+
+function formatEliminationWeapon(weaponId: string): string {
+  if (weaponId === 'storm') return 'Storm';
+  if (weaponId === 'frag') return 'Frag Grenade';
+  if (weaponId === 'barrel') return 'Explosive Barrel';
+  if (weaponId === 'fists') return 'Fists';
+  const spec = (WEAPON_SPECS as Record<string, { label: string }>)[weaponId];
+  return spec?.label ?? weaponId.toUpperCase();
+}
 
 function escapeHtml(str: string): string {
   return str.replace(/[&<>"']/g, (ch) => {

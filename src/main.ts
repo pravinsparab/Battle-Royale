@@ -110,9 +110,15 @@ const initialCoarseTouch =
 let activeInputMode: InputMode = initialCoarseTouch ? 'touch' : 'mouse';
 let lastTouchAimAngle: number | null = null;
 
+function syncInputModeClass(): void {
+  document.body.classList.toggle('input-touch', activeInputMode === 'touch');
+}
+syncInputModeClass();
+
 function setInputMode(mode: InputMode): void {
   if (activeInputMode === mode) return;
   activeInputMode = mode;
+  syncInputModeClass();
   if (mode === 'mouse') {
     touchControls.setVisible(false);
   }
@@ -219,7 +225,7 @@ function handleSimEvents(events: SimEvent[]): void {
   if (!transport) return;
   const localId = transport.localPlayerId;
   renderer.ingestEvents(events, localId);
-  hud.ingestEvents(events);
+  hud.ingestEvents(events, localId);
   audio.playEvents(events, renderer.camera.x, renderer.camera.y, localId);
 }
 
@@ -389,9 +395,9 @@ function frame(now: number): void {
         dt,
         frameMs,
       });
-      hud.update(latestSnap, local, spectateTarget, disconnectReason);
+      hud.update(latestSnap, local, spectateTarget, disconnectReason, activeInputMode === 'touch');
 
-      if (latestSnap.phase === 'MATCH_OVER' && local && !matchStatsRecorded) {
+      if ((latestSnap.phase === 'MATCH_OVER' || (local && !local.alive)) && local && !matchStatsRecorded) {
         matchStatsRecorded = true;
         const finalPlacement = local.alive ? 1 : local.placement;
         profile = recordMatchResult(profile, finalPlacement, local.kills);

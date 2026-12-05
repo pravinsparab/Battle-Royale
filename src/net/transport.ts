@@ -166,3 +166,28 @@ export function buildWorldSnapshot(world: WorldState, focusX?: number, focusY?: 
     smokes: world.smokes.filter((s) => inAoi(s.x, s.y)),
   };
 }
+
+/** Merges high-frequency client frame inputs without dropping unconsumed one-shot actions. */
+export function mergePendingPlayerInput(prev: PlayerInput | null | undefined, next: PlayerInput): PlayerInput {
+  if (!prev) return next;
+  return {
+    ...next,
+    dash: prev.dash || next.dash,
+    reload: prev.reload || next.reload,
+    interact: prev.interact || next.interact,
+    jump: prev.jump || next.jump,
+    selectSlot: next.selectSlot !== null ? next.selectSlot : prev.selectSlot,
+  };
+}
+
+/** Clears one-shot edge actions after a simulation tick consumes them. */
+export function clearPlayerInputEdges(input: PlayerInput): PlayerInput {
+  return {
+    ...input,
+    dash: false,
+    reload: false,
+    interact: false,
+    jump: false,
+    selectSlot: null,
+  };
+}

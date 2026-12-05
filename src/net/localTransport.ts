@@ -1,7 +1,13 @@
 import { FIXED_DT, MATCH_CONTENDERS, type MapId } from '../sim/constants';
 import { SimulationEngine, type LobbyContender } from '../sim/engine';
 import type { PlayerInput } from '../sim/types';
-import { buildWorldSnapshot, type GameTransport, type TransportCallbacks } from './transport';
+import {
+  buildWorldSnapshot,
+  clearPlayerInputEdges,
+  mergePendingPlayerInput,
+  type GameTransport,
+  type TransportCallbacks,
+} from './transport';
 
 export class LocalTransport implements GameTransport {
   readonly localPlayerId: string;
@@ -27,7 +33,7 @@ export class LocalTransport implements GameTransport {
   }
 
   sendInput(input: PlayerInput): void {
-    this.latestInput = input;
+    this.latestInput = mergePendingPlayerInput(this.latestInput, input);
   }
 
   tick(dtSeconds: number): void {
@@ -41,6 +47,9 @@ export class LocalTransport implements GameTransport {
         inputMap.set(this.localPlayerId, this.latestInput);
       }
       this.engine.step(inputMap, FIXED_DT);
+      if (this.latestInput) {
+        this.latestInput = clearPlayerInputEdges(this.latestInput);
+      }
       if (this.engine.world.events.length > 0) {
         this.callbacks.onEvents?.([...this.engine.world.events]);
       }

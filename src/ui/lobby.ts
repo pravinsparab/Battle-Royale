@@ -217,7 +217,7 @@ export class LobbyUI {
               <div class="settings-card">
                 <div class="help-card-header">
                   <h2 id="lobby-settings-title">SETTINGS</h2>
-                  <button type="button" id="btn-close-settings" class="btn-utility">Close [Esc]</button>
+                  <button type="button" id="btn-close-settings" class="btn-utility">Close<span class="kbd-hint"> [Esc]</span></button>
                 </div>
                 <div class="settings-list">
                   <div class="settings-row">
@@ -277,7 +277,7 @@ export class LobbyUI {
               <div class="help-card">
                 <div class="help-card-header">
                   <h2 id="lobby-guide-title">FIELD GUIDE &amp; CONTROLS</h2>
-                  <button type="button" id="btn-close-lobby-guide" class="btn-utility">Close [Esc]</button>
+                  <button type="button" id="btn-close-lobby-guide" class="btn-utility">Close<span class="kbd-hint"> [Esc]</span></button>
                 </div>
                 ${renderHowToPlayMarkup()}
               </div>

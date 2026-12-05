@@ -4,6 +4,8 @@ import { SimulationEngine, type LobbyContender } from '../sim/engine';
 import type { PlayerInput, SimEvent } from '../sim/types';
 import {
   buildWorldSnapshot,
+  clearPlayerInputEdges,
+  mergePendingPlayerInput,
   type GameTransport,
   type TransportCallbacks,
   type WorldSnapshot,
@@ -125,7 +127,7 @@ export class TrysteroTransport implements GameTransport {
       if (!this.isHost) return;
       const prev = this.peerInputs.get(peerId);
       if (!prev || input.seq > prev.seq) {
-        this.peerInputs.set(peerId, input);
+        this.peerInputs.set(peerId, mergePendingPlayerInput(prev, input));
       }
     });
 
@@ -160,7 +162,7 @@ export class TrysteroTransport implements GameTransport {
 
   sendInput(input: PlayerInput): void {
     if (this.isHost) {
-      this.peerInputs.set(selfId, input);
+      this.peerInputs.set(selfId, mergePendingPlayerInput(this.peerInputs.get(selfId), input));
       return;
     }
     if (this.hostId && this.matchStarted) {
@@ -187,6 +189,9 @@ export class TrysteroTransport implements GameTransport {
     while (this.accumulator >= FIXED_DT) {
       this.accumulator -= FIXED_DT;
       this.engine.step(this.peerInputs, FIXED_DT);
+      for (const [peerId, inp] of this.peerInputs) {
+        this.peerInputs.set(peerId, clearPlayerInputEdges(inp));
+      }
       if (this.engine.world.events.length > 0) {
         accumulatedEvents.push(...this.engine.world.events);
       }
